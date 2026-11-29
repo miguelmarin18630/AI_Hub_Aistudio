@@ -20,7 +20,6 @@ if "%PORT%"=="" set PORT=3000
 echo [AI Hub] Iniciando servidor web en http://127.0.0.1:%PORT% ...
 start "AI Hub - Web (%PORT%)" /D "%~dp0" cmd /c "Iniciar_Web.bat"
 
-REM Esperar hasta 15 segundos a que el puerto 3000 este escuchando
 set /a TRIES=0
 :wait_port
 netstat -ano | findstr /R /C:":%PORT% .*LISTENING" >nul 2>nul

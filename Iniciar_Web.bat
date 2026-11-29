@@ -30,9 +30,7 @@ if not exist "node_modules" (
 )
 
 if "%PORT%"=="" set PORT=3000
-if "%AIHUB_DATA_DIR%"=="" set AIHUB_DATA_DIR=%APPDATA%\AIHub_Aistudio
 
 echo [AI Hub] Iniciando servidor web en http://127.0.0.1:%PORT%
-echo [AI Hub] Carpeta del servidor: %AIHUB_DATA_DIR%
 node server.ts
 if errorlevel 1 pause
