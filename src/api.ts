@@ -264,6 +264,21 @@ export function normalizeOllamaOrigin(baseUrl?: string | null): string {
   return raw.replace(/\/(v1|api)$/i, "");
 }
 
+export async function ollamaShow(model: string, baseUrl?: string | null): Promise<Record<string, unknown> | null> {
+  const origin = normalizeOllamaOrigin(baseUrl);
+  try {
+    const res = await fetch(`${origin}/api/show`, {
+      method: "POST",
+      headers: buildHeaders(),
+      body: JSON.stringify({ name: model }),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 export async function ollamaTags(baseUrl?: string | null): Promise<Array<Record<string, unknown>>> {
   const origin = normalizeOllamaOrigin(baseUrl);
   try {
@@ -288,9 +303,8 @@ export async function streamOllamaChat(
       method: "POST",
       headers: buildHeaders(),
       body: JSON.stringify({ model, messages, stream: true }),
-      signal,
     });
-  } catch {
+  } catch (err) {
     throw new ApiError(
       "No se puede conectar con Ollama. Abre la app de Ollama o ejecuta 'ollama serve'."
     );

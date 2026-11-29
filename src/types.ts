@@ -27,6 +27,7 @@ export interface CustomProviderRecord {
   glyph: string;
   color: string;
   categories: string[];
+  all_free?: boolean;
 }
 
 export interface ProviderPreset {

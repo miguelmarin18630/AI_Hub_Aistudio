@@ -844,7 +844,18 @@ export async function fetchOllamaCatalog(
   baseUrl?: string | null
 ): Promise<ModelData[]> {
   const tags = await api.ollamaTags(baseUrl);
-  return buildOllama(tags).map((m) => ({
+  const models = buildOllama(tags);
+  // Obtener contexto real de cada modelo instalado
+  for (const m of models) {
+    if (m.extra?.installed) {
+      try {
+        const info = await api.ollamaShow(m.uid, baseUrl);
+        const ctx = Number(info?.model_info && (info.model_info as Record<string, unknown>)?.["general.context_length"]);
+        if (ctx > 0) m.context = ctx;
+      } catch { /* ignore */ }
+    }
+  }
+  return models.map((m) => ({
     ...m,
     provider: providerId,
   }));

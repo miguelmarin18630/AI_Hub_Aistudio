@@ -90,6 +90,7 @@ function normalizeVault(raw) {
         glyph: String(item.glyph || "◆"),
         color: String(item.color || "#9aa4b2"),
         categories: Array.isArray(item.categories) && item.categories.length ? item.categories : ["code"],
+        all_free: Boolean(item.all_free),
       }));
   }
   if (raw.models_by_provider && typeof raw.models_by_provider === "object" && !Array.isArray(raw.models_by_provider)) {
@@ -1115,6 +1116,8 @@ async function startApp() {
   syncTabs();
   bindEvents();
   await loadCatalog();
+  checkOllamaStatus();
+  setInterval(checkOllamaStatus, 30000);
   if (packResult.changed) {
     const bits = [];
     if (packResult.providersAdded) bits.push(`${packResult.providersAdded} proveedor${packResult.providersAdded === 1 ? "" : "es"}`);
@@ -1201,6 +1204,17 @@ function bindEvents() {
       renderModels();
       return;
     }
+    const delBtn = event.target.closest(".model-del-btn");
+    if (delBtn) {
+      const row = delBtn.closest(".model-row");
+      const model = state.models.find((item) => item.uid === row.dataset.uid && item.provider === row.dataset.provider);
+      if (model && confirm(`¿Eliminar ${model.name} de tu equipo? Se liberarán ~${fmtGb(modelSizeGB(model))}.`)) {
+        api("/api/ollama/delete", { method: "POST", body: { model: model.uid } })
+          .then(() => { toast(`${model.name} eliminado.`, "ok"); refreshCatalog(true); })
+          .catch((e) => toast(e.message, "error"));
+      }
+      return;
+    }
     const row = event.target.closest(".model-row");
     if (!row || row.classList.contains("disabled")) return;
     const model = state.models.find((item) => item.uid === row.dataset.uid && item.provider === row.dataset.provider);
@@ -1223,7 +1237,7 @@ function bindEvents() {
   $("search").addEventListener("input", debounce((event) => {
     state.search = event.target.value.trim().toLowerCase();
     renderModels();
-  }, 150));
+  }, 300));
   $("search").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       const first = $("model-list").querySelector(".model-row:not(.disabled)");
@@ -1308,6 +1322,10 @@ function bindEvents() {
     if (msgBtn) {
       const msg = msgBtn.closest(".msg");
       copyText(msg?.dataset.raw || msg?.querySelector(".msg-body")?.textContent || "");
+      const originalHtml = msgBtn.innerHTML;
+      msgBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="var(--green)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+      msgBtn.classList.add("copied");
+      setTimeout(() => { msgBtn.innerHTML = originalHtml; msgBtn.classList.remove("copied"); }, 1500);
       return;
     }
     const dlBtn = event.target.closest("[data-download-code]");
@@ -1471,7 +1489,33 @@ function handleAction(action) {
 
 /* ------------------------------------------------------------------ catálogo */
 
-async function loadCatalog() {
+async function checkOllamaStatus() {
+  const dot = $("ollama-status");
+  if (!dot) return;
+  dot.className = "ollama-status checking";
+  dot.title = "Comprobando Ollama…";
+  try {
+    const data = await api("/api/ollama/status");
+    if (data.running) {
+      dot.className = "ollama-status ok";
+      dot.title = `Ollama ${data.version} activo${data.loaded.length ? ` · ${data.loaded.join(", ")}` : ""}`;
+    } else {
+      dot.className = "ollama-status down";
+      dot.title = "Ollama no está corriendo. Haz clic para arrancarlo.";
+      dot.style.cursor = "pointer";
+      dot.onclick = async () => {
+        try {
+          await api("/api/ollama/start", { method: "POST" });
+          toast("Arrancando Ollama…", "ok");
+          setTimeout(checkOllamaStatus, 5000);
+        } catch (e) { toast(e.message, "error"); }
+      };
+    }
+  } catch {
+    dot.className = "ollama-status down";
+    dot.title = "No se pudo comprobar Ollama";
+  }
+}
   const data = await api("/api/catalog");
   setVersion(data.version);
   state.baseProviders = data.base_providers || data.providers || [];
@@ -1479,6 +1523,7 @@ async function loadCatalog() {
   if (Array.isArray(data.groups) && data.groups.length) state.groups = data.groups;
   state.projects = data.projects || [];
   state.settings = data.settings || state.settings;
+  if (data.hardware) state.hardware = data.hardware;
   syncStateFromVault();
 
   const preferred = (state.vault && state.vault.prefs && state.vault.prefs.selected_model) || localStorage.getItem("aihub.model");
@@ -1539,6 +1584,7 @@ async function refreshCatalog(showOverlay, onlyProviders = null) {
     }
     const data = await api("/api/refresh", { method: "POST", body });
     if (Array.isArray(data.groups) && data.groups.length) state.groups = data.groups;
+    if (data.hardware) state.hardware = data.hardware;
     const grouped = {};
     for (const m of data.models || []) {
       if (!grouped[m.provider]) grouped[m.provider] = [];
@@ -1737,8 +1783,11 @@ function modelSizeGB(model) {
 // no conocemos el hardware.
 function modelFit(model) {
   if (!isModelLocal(model)) return null;
-  const cap = Number(state.hardware && state.hardware.capacity_gb) || 0;
-  if (!cap) return null;
+  let cap = Number(state.hardware && state.hardware.capacity_gb) || 0;
+  if (!cap && typeof navigator !== "undefined" && navigator.deviceMemory) {
+    cap = navigator.deviceMemory * 0.7;
+  }
+  if (!cap) cap = 5.5;
   const size = modelSizeGB(model);
   if (!size) return null;
   // El modelo ocupa más que sus pesos: caché KV, contexto y margen de trabajo.
@@ -1901,6 +1950,7 @@ function buildModelRow(model) {
     badges.push(`<span class="model-badge download" title="Requiere descarga antes de usar">⬇ Descargar</span>`);
   } else if (installedLocal) {
     badges.push(`<span class="model-badge installed" title="Instalado en local">✓ Local</span>`);
+    badges.push(`<button type="button" class="model-del-btn" data-del-model title="Eliminar este modelo de tu equipo">🗑</button>`);
   }
   if (fit && fit.fit === "ok") {
     badges.push(`<span class="model-badge fit-ok" title="Cabe en tu equipo">✓ Cabe</span>`);
@@ -1908,6 +1958,8 @@ function buildModelRow(model) {
     badges.push(`<span class="model-badge fit-tight" title="Cabe justo: irá lento">⚠ Justo</span>`);
   } else if (fit && fit.fit === "no") {
     badges.push(`<span class="model-badge fit-no" title="Necesita más memoria de la que tienes">✕ No cabe</span>`);
+  } else if (!isModelLocal(model)) {
+    badges.push(`<span class="model-badge remote" title="Se ejecuta en servidores remotos (no usa tu hardware)">☁ Nube</span>`);
   }
   if (limit) {
     badges.push(
@@ -1918,8 +1970,8 @@ function buildModelRow(model) {
   row.innerHTML = `
     <span class="model-glyph" style="color:${esc(model.provider_color)}">${esc(model.provider_glyph)}</span>
     <div class="model-main">
-      <div class="model-name"><span class="model-name-text">${esc(model.name)}</span>${badgeHtml}</div>
-      <div class="model-sub">${esc(model.info_text)}</div>
+      <div class="model-name"><span class="model-name-text">${esc(model.name)}</span></div>
+      <div class="model-sub">${esc(model.info_text)}${badgeHtml ? ` <span class="model-badges-inline">${badgeHtml}</span>` : ""}</div>
     </div>
     <div class="model-price ${priceClass}">${esc(model.price_text)}</div>`;
   return row;
@@ -1935,6 +1987,7 @@ function renderModels() {
     if (state.providerFilter) items = items.filter((item) => item.provider === state.providerFilter);
     if (state.filter === "free") items = items.filter((item) => item.free);
     if (state.filter === "paid") items = items.filter((item) => !item.free);
+    if (state.filter === "fits") items = items.filter((item) => { const f = modelFit(item); return !f || f.fit !== "no"; });
   }
   if (state.search) {
     items = items.filter((item) =>
@@ -2337,9 +2390,18 @@ function addMessage(kind, text) {
   item.className = "msg " + kind;
   if (kind === "user" || kind === "assistant") {
     item.dataset.raw = text || "";
-    item.innerHTML = `<div class="msg-body"></div>` +
-      (text ? `<div class="msg-actions"><button type="button" class="msg-copy-btn" data-copy-msg>Copiar</button></div>` : "");
-    item.querySelector(".msg-body").innerHTML = kind === "user" ? esc(text) : markdown(text);
+    item.innerHTML = `<div class="msg-body"></div>`;
+    const body = item.querySelector(".msg-body");
+    body.innerHTML = kind === "user" ? esc(text) : markdown(text);
+    if (text) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "msg-copy-btn";
+      btn.dataset.copyMsg = "";
+      btn.title = "Copiar";
+      btn.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+      body.appendChild(btn);
+    }
   } else if (kind === "error" && /ajustes|clave/i.test(String(text || ""))) {
     item.innerHTML = `<span>${esc(text)}</span><button type="button" class="btn ghost mini error-action error-open-settings">Abrir Ajustes</button>`;
   } else {
@@ -2763,10 +2825,10 @@ async function sendChat(retryCtx = null) {
       state.messages.push({ role: "assistant", content: answer });
       assistant.dataset.raw = answer;
       body.innerHTML = markdown(answer);
-      const actions = document.createElement("div");
-      actions.className = "msg-actions";
-      actions.innerHTML = `<button type="button" class="msg-copy-btn" data-copy-msg>Copiar</button>`;
-      assistant.appendChild(actions);
+      const actions = document.createElement("span");
+      actions.className = "msg-copy-inline";
+      actions.innerHTML = `<button type="button" class="msg-copy-btn" data-copy-msg title="Copiar respuesta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
+      body.appendChild(actions);
     } else {
       assistant.remove();
     }
@@ -3272,6 +3334,7 @@ async function openSettings(tab = "main") {
       <div class="modal-row">
         <label class="check"><input type="checkbox" id="cat-code" checked> Programación</label>
         <label class="check"><input type="checkbox" id="cat-media"> Imagen y vídeo</label>
+        <label class="check"><input type="checkbox" id="all-free"> Todos los modelos son gratuitos</label>
         <button id="btn-add-provider" class="btn primary" style="flex:0 0 auto">Añadir y leer modelos</button>
       </div>
     </section>
@@ -3467,6 +3530,9 @@ async function openSettings(tab = "main") {
       toast("La URL debe empezar por http:// o https://", "error");
       return;
     }
+    if (base.startsWith("http://") && !/localhost|127\.0\.0\.1/.test(base)) {
+      toast("⚠ La URL no usa HTTPS. Las claves pueden ser interceptadas.", "error");
+    }
     const record = {
       id: uniqueCustomProviderId(presetId),
       name,
@@ -3475,6 +3541,7 @@ async function openSettings(tab = "main") {
       glyph: presetObj.glyph || "◆",
       color: presetObj.color || "#9aa4b2",
       categories,
+      all_free: $("all-free").checked,
     };
     state.vault.custom_providers.push(record);
     await saveUserVault();

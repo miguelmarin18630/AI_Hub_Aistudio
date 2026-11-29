@@ -1,0 +1,12 @@
+[main 167b0e6] manual-sync: 2026-11-29 932
+ 16 files changed, 41 insertions(+), 706 deletions(-)
+ delete mode 100644 Iniciar_Web.command
+ delete mode 100644 Instalar_AutoSync_GitHub.bat
+ delete mode 100644 Instalar_Inicio_Windows.bat
+ delete mode 100644 LEEME-MAC.md
+ delete mode 100644 Subir_A_GitHub_Automatico.vbs
+ delete mode 100644 git_sync.log
+ delete mode 100644 scripts/verify.ts
+To https://github.com/miguelmarin18630/AI_Hub_Aistudio.git
+   1774ade..167b0e6  main -> main
+[29/11/2026  9:32:18,51] Cambios subidos correctamente. 

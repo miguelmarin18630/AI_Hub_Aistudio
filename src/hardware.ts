@@ -96,7 +96,15 @@ function detectGpu(): { gpu: string | null; vram_gb: number } {
  * capas en la GPU). En equipos con gráfica integrada la VRAM no cuenta porque
  * sale de la misma RAM.
  */
+let profileCache: { data: HardwareProfile; ts: number } | null = null;
+const PROFILE_TTL = 5 * 60 * 1000; // 5 minutes
+
 export function profile(): HardwareProfile {
+  const now = Date.now();
+  if (profileCache && now - profileCache.ts < PROFILE_TTL) {
+    const cached = profileCache.data;
+    return { ...cached, free_ram_gb: round1(os.freemem() / GB), checked_at: now };
+  }
   const totalGb = os.totalmem() / GB;
   const freeGb = os.freemem() / GB;
   const reserved = Math.min(Math.max(2, totalGb * 0.2), 6);
@@ -105,8 +113,7 @@ export function profile(): HardwareProfile {
   const usableVram = vram_gb * 0.92;
   const capacity = Math.max(usableRam, usableVram);
   const cpus = os.cpus();
-
-  return {
+  const result: HardwareProfile = {
     platform: process.platform,
     cpu: cpus.length ? String(cpus[0].model || "").trim() : "",
     cores: cpus.length,
@@ -118,6 +125,8 @@ export function profile(): HardwareProfile {
     reserved_gb: round1(reserved),
     checked_at: Date.now(),
   };
+  profileCache = { data: result, ts: Date.now() };
+  return result;
 }
 
 /** Texto corto para explicar al usuario por qué un modelo no entra. */

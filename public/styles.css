@@ -393,19 +393,23 @@ label > input, label > select { margin-top: 4px; }
 .model-row.selected { background: var(--accent-soft); border-left: 3px solid var(--accent); padding-left: 11px; }
 .model-row.disabled { opacity: 0.45; cursor: not-allowed; }
 .model-row.disabled:hover { background: transparent; }
-.model-glyph { color: var(--accent); font-weight: 700; }
+.ollama-status { font-size: 14px; line-height: 1; margin-right: 4px; cursor: default; }
+.ollama-status.ok { color: var(--green); }
+.ollama-status.down { color: var(--red); }
+.ollama-status.checking { color: var(--dim); }
 
 /* Estados de ajuste para modelos locales (Ollama) según RAM/GPU disponibles */
-.fit-ok          { color: var(--green) !important; border: 1px solid var(--green) !important; }
-.fit-tight       { color: #f5a623 !important; border: 1px solid #f5a623 !important; }
-.fit-no          { color: var(--red) !important; border: 1px solid var(--red) !important; }
-.limited         { color: var(--muted) !important; }
+.model-row.fit-ok    { border-left: 3px solid var(--green) !important; }
+.model-row.fit-tight { border-left: 3px solid #f5a623 !important; }
+.model-row.fit-no    { border-left: 3px solid var(--red) !important; opacity: 0.6; }
+.model-row.limited   { border-left: 3px solid var(--muted) !important; }
 
-/* Badges de estado pequeños (pueden superponerse al glyph si quieres) */
-.badge-fit-ok    { background: var(--green); color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
-.badge-fit-tight { background: #f5a623; color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
-.badge-fit-no    { background: var(--red); color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
-.badge-limited   { background: var(--muted); color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
+/* Badges de estado con fondo de color */
+.model-badge.fit-ok    { background: var(--green); color: #0b0d12; font-weight: 700; }
+.model-badge.fit-tight { background: #f5a623; color: #0b0d12; font-weight: 700; }
+.model-badge.fit-no    { background: var(--red); color: #fff; font-weight: 700; }
+.model-badge.limited   { background: var(--muted); color: #fff; font-weight: 700; }
+.model-badge.remote    { background: var(--accent); color: #fff; font-weight: 700; }
 .model-main { flex: 1; min-width: 0; }
 .model-name {
   font-weight: 600;
@@ -414,12 +418,21 @@ label > input, label > select { margin-top: 4px; }
   align-items: center;
   gap: 5px;
   min-width: 0;
+  flex-wrap: wrap;
 }
 .model-name-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  flex: 1 1 auto;
+}
+.model-badges-inline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-left: 4px;
+  vertical-align: middle;
 }
 .model-badge {
   flex: 0 0 auto;
@@ -487,10 +500,10 @@ label > input, label > select { margin-top: 4px; }
 .code-block { margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg); }
 .code-block pre { margin: 0; border: 0; border-radius: 0; }
 .code-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 10px; background: var(--panel-2); border-bottom: 1px solid var(--border); font-size: 11px; color: var(--muted); }
-.msg-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; opacity: 0.72; }
-.msg-actions:hover { opacity: 1; }
-.msg-copy-btn { background: transparent; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 11px; padding: 2px 7px; }
-.msg-copy-btn:hover { background: var(--panel-2); color: var(--text); }
+.msg-copy-inline { display: inline-flex; margin-left: 6px; vertical-align: middle; }
+.msg-copy-btn { background: transparent; border: none; color: var(--dim); font-size: 11px; padding: 2px 4px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; transition: all 0.15s ease; vertical-align: middle; opacity: 0.5; }
+.msg-copy-btn:hover { color: var(--accent); background: var(--panel-2); opacity: 1; }
+.msg-copy-btn.copied { color: var(--green); opacity: 1; }
 .msg.error .error-action { margin-left: 8px; }
 .msg .cursor { display: inline-block; width: 7px; height: 13px; background: var(--accent); animation: blink 1s steps(2) infinite; vertical-align: text-bottom; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -535,6 +548,8 @@ label > input, label > select { margin-top: 4px; }
 .detail-card .empty { color: var(--muted); font-size: 12px; }
 .detail-title { display: flex; align-items: center; gap: 8px; }
 .detail-title .model-glyph { font-size: 18px; }
+.model-del-btn { background: transparent; border: none; color: var(--dim); font-size: 12px; padding: 1px 3px; cursor: pointer; border-radius: 3px; transition: all 0.15s; opacity: 0.5; }
+.model-del-btn:hover { color: var(--red); background: rgba(255, 107, 107, 0.12); opacity: 1; }
 .detail-price { margin: 8px 0 2px; font-size: 18px; font-weight: 700; color: var(--green); }
 .detail-price.paid { color: var(--text); }
 .detail-desc { color: var(--muted); font-size: 12px; margin: 8px 0; }

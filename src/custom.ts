@@ -274,8 +274,48 @@ export function isFreeModel(modelId: string): boolean {
     text.includes("instruct") ||
     text.includes("-small") ||
     text.includes("v0.1") ||
-    text.includes("flash")
+    text.includes("flash") ||
+    text.includes("mini") ||
+    text.includes("lite") ||
+    text.includes("nano") ||
+    text.includes("tiny") ||
+    text.includes("8b") ||
+    text.includes("7b") ||
+    text.includes("3b") ||
+    text.includes("1.5b") ||
+    text.includes("4b")
   );
+}
+
+// Proveedores conocidos por tener tier gratuito (todos sus modelos son gratuitos
+// dentro de los límites de rate). Si el proveedor está en esta lista, todos
+// sus modelos se marcan como gratuitos automáticamente.
+const FREE_TIER_PROVIDERS = new Set([
+  "cerebras",
+  "groq",
+  "gemini",
+  "huggingface",
+  "siliconflow",
+  "together",
+  "fireworks",
+  "novita",
+  "sambanova",
+  "cohere",
+  "dashscope",
+  "hyperbolic",
+  "openrouter",
+  "opencode",
+]);
+
+export function hasFreeTier(record: CustomProviderRecord): boolean {
+  if (record.all_free) return true;
+  const id = String(record.id || "").toLowerCase();
+  const base = String(record.base || "").toLowerCase();
+  if (FREE_TIER_PROVIDERS.has(id)) return true;
+  for (const p of FREE_TIER_PROVIDERS) {
+    if (base.includes(p)) return true;
+  }
+  return false;
 }
 
 export function records(cfg: UserConfig): CustomProviderRecord[] {
@@ -352,7 +392,7 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
     const vision = isVision(modelId) && category === "code";
     const tags = category === "code" ? ["herramientas"] : ["imagen"];
     if (vision) tags.push("visión");
-    const isFree = isFreeModel(modelId);
+    const isFree = hasFreeTier(record) || isFreeModel(modelId);
     const isOpenAI = base.toLowerCase().includes("api.openai.com");
     const [pIn, pOut] = isOpenAI ? openaiPrice(modelId) : [null, null];
     let customPaid: boolean;

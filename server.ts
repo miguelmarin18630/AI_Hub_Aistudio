@@ -376,6 +376,15 @@ app.use(
   })
 );
 
+// Ignorar bodies JSON mal formados en lugar de crashear (evita warnings en consola)
+app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (err && typeof err === "object" && "type" in err && (err as { type?: string }).type === "entity.parse.failed") {
+    res.status(400).json({ error: "Body JSON inválido." });
+    return;
+  }
+  next(err);
+});
+
 // Security headers (iframe-compatible for AI Studio preview)
 app.use((_req, res, next) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
@@ -608,6 +617,65 @@ app.get("/api/hardware", (req: AuthedRequest, res) => {
   if (!requireUser(req, res)) return;
   const p = hardware.profile();
   res.json({ ...p, summary: hardware.describe(p) });
+});
+
+// Estado de Ollama: si está corriendo y qué modelos tiene cargados
+app.get("/api/ollama/status", (req: AuthedRequest, res) => {
+  if (!requireUser(req, res)) return;
+  const origin = "http://127.0.0.1:11434";
+  fetch(`${origin}/api/version`, { signal: AbortSignal.timeout(3_000) })
+    .then(async (r) => {
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const data = await r.json();
+      // Obtener modelos cargados
+      let loaded: string[] = [];
+      try {
+        const ps = await fetch(`${origin}/api/ps`, { signal: AbortSignal.timeout(3_000) });
+        if (ps.ok) {
+          const psData = await ps.json();
+          loaded = Array.isArray(psData.models) ? psData.models.map((m: { name?: string }) => String(m.name || "")) : [];
+        }
+      } catch { /* ignore */ }
+      res.json({ running: true, version: data.version, loaded });
+    })
+    .catch(() => {
+      res.json({ running: false, version: null, loaded: [] });
+    });
+});
+
+// Eliminar un modelo de Ollama
+app.post("/api/ollama/delete", (req: AuthedRequest, res) => {
+  if (!requireUser(req, res)) return;
+  const model = String(req.body?.model || "").trim();
+  if (!model) { res.status(400).json({ error: "Falta el nombre del modelo." }); return; }
+  const { execFileSync } = require("node:child_process");
+  try {
+    execFileSync("ollama", ["rm", model], { timeout: 60_000, encoding: "utf8", windowsHide: true });
+    res.json({ ok: true, message: `${model} eliminado.` });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post("/api/ollama/start", (req: AuthedRequest, res) => {
+  if (!requireUser(req, res)) return;
+  const { spawn } = require("node:child_process");
+  try {
+    const child = spawn("C:\\Users\\Migue\\AppData\\Local\\Programs\\Ollama\\ollama app.exe", [], {
+      detached: true,
+      stdio: "ignore",
+      env: {
+        ...process.env,
+        OLLAMA_VULKAN: "0",
+        OLLAMA_KEEP_ALIVE: "30m",
+        OLLAMA_HOST: "127.0.0.1:11434",
+      },
+    });
+    child.unref();
+    res.json({ ok: true, message: "Ollama arrancando..." });
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
 });
 
 app.get("/api/vault/legacy", (req: AuthedRequest, res) => {
@@ -1639,6 +1707,7 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
     });
   } catch (err) {
     if ((err as Error).name !== "AbortError") {
+      console.error("[chat] Error:", (err as Error).message);
       sendEvent({
         type: "error",
         message: err instanceof api.ApiError ? err.message : `Error inesperado: ${(err as Error).message}`,
