@@ -12,6 +12,7 @@ import * as chat from "./src/chat.ts";
 import * as config from "./src/config.ts";
 import * as custom from "./src/custom.ts";
 import * as github from "./src/github.ts";
+import * as hardware from "./src/hardware.ts";
 import * as projects from "./src/projects.ts";
 import * as githubSync from "./src/sync.ts";
 import { APP_VERSION } from "./src/types.ts";
@@ -594,11 +595,19 @@ app.get("/api/catalog", (req: AuthedRequest, res) => {
     presets: custom.PRESETS,
     groups: catalog.MODEL_GROUPS,
     models,
+    hardware: hardware.profile(),
     projects: projectsPayload(cfg),
     settings: settingsPayload(cfg),
     favorites: cfg.favorite_models || [],
     version: APP_VERSION,
   });
+});
+
+// Perfil del equipo (RAM, GPU, VRAM) para avisar de qué modelos locales caben.
+app.get("/api/hardware", (req: AuthedRequest, res) => {
+  if (!requireUser(req, res)) return;
+  const p = hardware.profile();
+  res.json({ ...p, summary: hardware.describe(p) });
 });
 
 app.get("/api/vault/legacy", (req: AuthedRequest, res) => {
@@ -769,6 +778,7 @@ app.post("/api/refresh", async (req: AuthedRequest, res, next) => {
         providers: providersOut,
         groups: catalog.MODEL_GROUPS,
         models: statelessModels,
+        hardware: hardware.profile(),
         errors,
         updated,
         stateless: true,
@@ -777,7 +787,14 @@ app.post("/api/refresh", async (req: AuthedRequest, res, next) => {
     }
 
     const { providers, models } = allModels(cfg);
-    res.json({ providers, groups: catalog.MODEL_GROUPS, models, errors, updated });
+    res.json({
+      providers,
+      groups: catalog.MODEL_GROUPS,
+      models,
+      hardware: hardware.profile(),
+      errors,
+      updated,
+    });
   } catch (err) {
     next(err);
   }

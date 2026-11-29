@@ -394,6 +394,18 @@ label > input, label > select { margin-top: 4px; }
 .model-row.disabled { opacity: 0.45; cursor: not-allowed; }
 .model-row.disabled:hover { background: transparent; }
 .model-glyph { color: var(--accent); font-weight: 700; }
+
+/* Estados de ajuste para modelos locales (Ollama) según RAM/GPU disponibles */
+.fit-ok          { color: var(--green) !important; border: 1px solid var(--green) !important; }
+.fit-tight       { color: #f5a623 !important; border: 1px solid #f5a623 !important; }
+.fit-no          { color: var(--red) !important; border: 1px solid var(--red) !important; }
+.limited         { color: var(--muted) !important; }
+
+/* Badges de estado pequeños (pueden superponerse al glyph si quieres) */
+.badge-fit-ok    { background: var(--green); color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
+.badge-fit-tight { background: #f5a623; color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
+.badge-fit-no    { background: var(--red); color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
+.badge-limited   { background: var(--muted); color: #fff; padding: 1px 4px 2px; border-radius: 3px; font-size: 10px; }
 .model-main { flex: 1; min-width: 0; }
 .model-name {
   font-weight: 600;

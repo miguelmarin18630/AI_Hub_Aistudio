@@ -19,6 +19,7 @@ const state = {
   models: [],
   projects: [],
   settings: null,
+  hardware: null,
   vault: null,
   vaultHandle: null,
   vaultFileName: "",
@@ -68,6 +69,7 @@ function defaultVault() {
     models_by_provider: {},
     favorite_models: [],
     usage: {},
+    limits: {},
     history: { items: [], current: null },
     prefs: { group: "all", sort: "price-asc", filter: "all", provider: null, selected_model: "", auto_switch_free: true },
   };
@@ -98,6 +100,19 @@ function normalizeVault(raw) {
   }
   if (raw.usage && typeof raw.usage === "object" && !Array.isArray(raw.usage)) {
     base.usage = raw.usage;
+  }
+  if (raw.limits && typeof raw.limits === "object" && !Array.isArray(raw.limits)) {
+    const now = Date.now();
+    for (const [key, value] of Object.entries(raw.limits)) {
+      if (!value || typeof value !== "object") continue;
+      const until = Number(value.until || 0);
+      if (!Number.isFinite(until) || until <= now) continue; // límite ya caducado
+      base.limits[key] = {
+        until,
+        reason: String(value.reason || "").slice(0, 240),
+        at: Number(value.at || 0),
+      };
+    }
   }
   if (raw.history && typeof raw.history === "object") {
     base.history = {
@@ -1189,7 +1204,20 @@ function bindEvents() {
     const row = event.target.closest(".model-row");
     if (!row || row.classList.contains("disabled")) return;
     const model = state.models.find((item) => item.uid === row.dataset.uid && item.provider === row.dataset.provider);
-    if (model) selectModel(model);
+    if (!model) return;
+    const fit = modelFit(model);
+    if (fit && fit.fit === "no") {
+      toast(
+        `${model.name} necesita ~${fmtGb(fit.need)} y tu equipo tiene ~${fmtGb(fit.cap)} disponibles. Prueba un modelo más pequeño.`,
+        "error"
+      );
+      return;
+    }
+    const limit = activeLimit(model);
+    if (limit) {
+      toast(`${model.name} alcanzó su límite gratuito hasta las ${limitTimeText(limit)}. Puedes intentarlo, pero probablemente falle.`, "error");
+    }
+    selectModel(model);
   });
 
   $("search").addEventListener("input", debounce((event) => {
@@ -1465,14 +1493,36 @@ async function loadCatalog() {
   if (state.providers.length > 0 && !state.models.length) {
     await refreshCatalog(false);
   }
-  if (!state.selected && state.models.length) {
-    const freeChat = state.models
-      .filter((item) => item.category === "code" && item.free)
-      .sort((a, b) => (b.relevance_score || 0) - (a.relevance_score || 0));
-    const first = freeChat[0]
-      || state.models.find((item) => item.category === "code")
-      || state.models[0];
-    if (first) selectModel(first, false);
+  function firstFitModel(models) {
+  if (!state.hardware) return null;
+  const cap = state.hardware.capacity_gb || 0;
+  if (!cap) return null;
+  // Prioridad: instalados primero, luego downloadable, luego los demás gratuitos
+  const ordered = [...models].sort((a, b) => {
+    const fa = isModelLocal(a) && modelFit(a)?.fit !== "no" ? 2 : (isModelDownloadable(a) ? 1 : 0);
+    const fb = isModelLocal(b) && modelFit(b)?.fit !== "no" ? 2 : (isModelDownloadable(b) ? 1 : 0);
+    if (fa !== fb) return fb - fa;
+    return (b.relevance_score || 0) - (a.relevance_score || 0);
+  });
+  for (const m of ordered) {
+    if (m.category !== "code" || !m.free) continue;
+    const fit = modelFit(m);
+    if (!fit) continue; // no sabemos si cabe; ser conservador
+    if (fit.fit === "ok" || fit.fit === "tight") return m;
+    // Si ni "ok" ni "tight", sigue buscando; si todos son "no", devuelve null
+  }
+  return null;
+}
+
+if (!state.selected && state.models.length) {
+    const fitModel = firstFitModel(state.models);
+    if (fitModel) selectModel(fitModel, false);
+    else {
+      // Ningún modelo gratis de código cabe: ofrecemos el primero disponible
+      // (aunque sea de pago o local sin comprobar) para que el usuario vea la UI.
+      const first = state.models.find((item) => item.category === "code") || state.models[0];
+      if (first) selectModel(first, false);
+    }
   }
 }
 
@@ -1654,6 +1704,125 @@ function isModelLocalInstalled(model) {
   );
 }
 
+/* ------------------------------------------------------------------ equipo y modelos locales */
+
+function isModelLocal(model) {
+  if (!model) return false;
+  return (
+    String(model.provider || "").toLowerCase().includes("ollama") ||
+    model.unit === "local" ||
+    model.category === "local"
+  );
+}
+
+// Tamaño aproximado del modelo en GB: tamaño real si está instalado, si no
+// se deduce de la etiqueta ("4,7 GB") o del número de parámetros (:7b).
+function modelSizeGB(model) {
+  if (!model) return null;
+  const bytes = Number(model.extra && model.extra.size);
+  if (bytes > 0) return bytes / 1073741824;
+
+  const text = [...(model.tags || []), model.desc || "", model.info_text || ""].join(" ");
+  const gb = text.match(/(\d+(?:[.,]\d+)?)\s*GB/i);
+  if (gb) return Number(gb[1].replace(",", "."));
+  const mb = text.match(/(\d{3,5})\s*MB/i);
+  if (mb) return Number(mb[1]) / 1024;
+
+  const params = String(model.uid || "").match(/(?:^|[:\-_/])(\d+(?:\.\d+)?)b(?![a-z0-9])/i);
+  if (params) return Number(params[1]) * 0.72 + 0.25;
+  return null;
+}
+
+// ¿Cabe este modelo en ESTE ordenador? Devuelve null si no es local o si aún
+// no conocemos el hardware.
+function modelFit(model) {
+  if (!isModelLocal(model)) return null;
+  const cap = Number(state.hardware && state.hardware.capacity_gb) || 0;
+  if (!cap) return null;
+  const size = modelSizeGB(model);
+  if (!size) return null;
+  // El modelo ocupa más que sus pesos: caché KV, contexto y margen de trabajo.
+  const need = size * 1.12 + 0.6;
+  if (need <= cap * 0.72) return { fit: "ok", need, cap, size };
+  if (need <= cap) return { fit: "tight", need, cap, size };
+  return { fit: "no", need, cap, size };
+}
+
+function fmtGb(value) {
+  const n = Number(value || 0);
+  return `${n.toFixed(n >= 10 ? 0 : 1).replace(".", ",")} GB`;
+}
+
+function hardwareSummary() {
+  const hw = state.hardware;
+  if (!hw) return "";
+  const bits = [`${fmtGb(hw.total_ram_gb)} de RAM`];
+  if (hw.gpu) bits.push(hw.gpu);
+  if (hw.vram_gb) bits.push(`${fmtGb(hw.vram_gb)} VRAM`);
+  return bits.join(" · ");
+}
+
+/* ------------------------------------------------------------------ límites gratuitos alcanzados */
+
+function modelLimitKey(model) {
+  return `${model.provider}:${model.uid}`;
+}
+
+function limitTtlMs(message) {
+  const low = String(message || "").toLowerCase();
+  if (/per\s*day|al d[ií]a|diario|daily|24\s*h|free-models-per-day/.test(low)) return 24 * 3600e3;
+  if (/per\s*hour|por hora|hourly|cada hora/.test(low)) return 3600e3;
+  if (/per\s*min|por minuto|per minute|cada minuto/.test(low)) return 10 * 60e3;
+  return 30 * 60e3;
+}
+
+function activeLimit(model) {
+  if (!model || !state.vault || !state.vault.limits) return null;
+  const entry = state.vault.limits[modelLimitKey(model)];
+  if (!entry) return null;
+  const until = Number(entry.until || 0);
+  if (!Number.isFinite(until) || until <= Date.now()) {
+    delete state.vault.limits[modelLimitKey(model)];
+    return null;
+  }
+  return entry;
+}
+
+function isModelLimited(model) {
+  return Boolean(activeLimit(model));
+}
+
+function markModelLimited(model, message) {
+  if (!model || !state.vault) return null;
+  if (!state.vault.limits) state.vault.limits = {};
+  const until = Date.now() + limitTtlMs(message);
+  state.vault.limits[modelLimitKey(model)] = {
+    until,
+    reason: String(message || "").slice(0, 240),
+    at: Date.now(),
+  };
+  saveUserVault();
+  return until;
+}
+
+function clearModelLimit(model) {
+  if (!model || !state.vault || !state.vault.limits) return;
+  const key = modelLimitKey(model);
+  if (!state.vault.limits[key]) return;
+  delete state.vault.limits[key];
+  saveUserVault();
+}
+
+function limitTimeText(entry) {
+  const d = new Date(Number(entry.until || 0));
+  const sameDay = d.toDateString() === new Date().toDateString();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  if (sameDay) return `${hh}:${mm}`;
+  return `${d.getDate()}/${d.getMonth() + 1} ${hh}:${mm}`;
+}
+
+
 function normTagKey(tag) {
   const base = String(tag || "")
     .trim()
@@ -1702,17 +1871,50 @@ function buildModelRow(model) {
   const selected = state.selected && state.selected.uid === model.uid && state.selected.provider === model.provider;
   const downloadable = isModelDownloadable(model);
   const installedLocal = isModelLocalInstalled(model);
-  row.className = "model-row" + (selected ? " selected" : "") + (disabled ? " disabled" : "");
-  if (disabled) row.title = "Contexto insuficiente para la conversación actual";
-  else if (downloadable) row.title = `Requiere descarga local: ollama pull ${model.uid}`;
+  const fit = modelFit(model);
+  const limit = activeLimit(model);
+  const unfit = Boolean(fit && fit.fit === "no");
+  row.className =
+    "model-row" +
+    (selected ? " selected" : "") +
+    (disabled ? " disabled" : "") +
+    (fit ? ` fit-${fit.fit}` : "") +
+    (limit ? " limited" : "");
+  if (fit && fit.fit === "no") {
+    row.title = `No cabe en este equipo: necesita ~${fmtGb(fit.need)} y tienes ~${fmtGb(fit.cap)} disponibles (${hardwareSummary()})`;
+  } else if (disabled) {
+    row.title = "Contexto insuficiente para la conversación actual";
+  } else if (limit) {
+    row.title = `Límite gratuito alcanzado hasta las ${limitTimeText(limit)}${limit.reason ? ` · ${limit.reason}` : ""}`;
+  } else if (fit && fit.fit === "tight") {
+    row.title = `Cabe justo: necesita ~${fmtGb(fit.need)} de ~${fmtGb(fit.cap)} disponibles. Irá lento.`;
+  } else if (fit && fit.fit === "ok") {
+    row.title = `Cabe bien en tu equipo: necesita ~${fmtGb(fit.need)} de ~${fmtGb(fit.cap)}`;
+  } else if (downloadable) {
+    row.title = `Requiere descarga local: ollama pull ${model.uid}`;
+  }
   row.dataset.uid = model.uid;
   row.dataset.provider = model.provider;
   const priceClass = model.free ? "free" : (model.effective_price == null ? "unknown" : "");
-  const badgeHtml = downloadable
-    ? `<span class="model-badge download" title="Requiere descarga antes de usar">⬇ Descargar</span>`
-    : installedLocal
-      ? `<span class="model-badge installed" title="Instalado en local">✓ Local</span>`
-      : "";
+  const badges = [];
+  if (downloadable) {
+    badges.push(`<span class="model-badge download" title="Requiere descarga antes de usar">⬇ Descargar</span>`);
+  } else if (installedLocal) {
+    badges.push(`<span class="model-badge installed" title="Instalado en local">✓ Local</span>`);
+  }
+  if (fit && fit.fit === "ok") {
+    badges.push(`<span class="model-badge fit-ok" title="Cabe en tu equipo">✓ Cabe</span>`);
+  } else if (fit && fit.fit === "tight") {
+    badges.push(`<span class="model-badge fit-tight" title="Cabe justo: irá lento">⚠ Justo</span>`);
+  } else if (fit && fit.fit === "no") {
+    badges.push(`<span class="model-badge fit-no" title="Necesita más memoria de la que tienes">✕ No cabe</span>`);
+  }
+  if (limit) {
+    badges.push(
+      `<span class="model-badge limited" title="${esc(limit.reason || "Límite gratuito alcanzado")}">⏳ Límite ${esc(limitTimeText(limit))}</span>`
+    );
+  }
+  const badgeHtml = badges.join("");
   row.innerHTML = `
     <span class="model-glyph" style="color:${esc(model.provider_color)}">${esc(model.provider_glyph)}</span>
     <div class="model-main">
