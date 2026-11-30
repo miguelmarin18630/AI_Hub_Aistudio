@@ -663,6 +663,101 @@ app.post("/api/ollama/delete", (req: AuthedRequest, res) => {
   }
 });
 
+// Descargar un modelo local en Ollama del servidor con progreso en vivo (solo administrador)
+app.post("/api/ollama/pull", async (req: AuthedRequest, res) => {
+  if (!requireAdmin(req, res)) return;
+  const model = String(req.body?.model || "").trim();
+  if (!model || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,120}$/.test(model)) {
+    res.status(400).json({ error: "Nombre de modelo no válido." });
+    return;
+  }
+  const origin = api.normalizeOllamaOrigin(process.env.OLLAMA_URL || api.OLLAMA);
+  const controller = new AbortController();
+  let clientClosed = false;
+  res.on("close", () => {
+    if (!res.writableEnded) {
+      clientClosed = true;
+      controller.abort();
+    }
+  });
+
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("X-Accel-Buffering", "no");
+
+  const sendEvent = (obj: unknown): void => {
+    if (!clientClosed && !res.writableEnded) {
+      res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    }
+  };
+
+  try {
+    const upstream = await fetch(`${origin}/api/pull`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, stream: true }),
+      signal: controller.signal,
+    });
+    if (!upstream.ok) {
+      const errText = await upstream.text().catch(() => "");
+      sendEvent({ error: `Ollama devolvió HTTP ${upstream.status}${errText ? `: ${errText.slice(0, 200)}` : ""}` });
+      return;
+    }
+    const reader = upstream.body?.getReader();
+    if (!reader) {
+      sendEvent({ error: "Ollama no devolvió flujo de progreso." });
+      return;
+    }
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let lastEmit = 0;
+    let sawSuccess = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        let item: Record<string, unknown> = {};
+        try {
+          item = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (item.error) {
+          sendEvent({ error: String(item.error) });
+          return;
+        }
+        const status = String(item.status || "");
+        if (status === "success") sawSuccess = true;
+        const total = Number(item.total || 0);
+        const completed = Number(item.completed || 0);
+        const now = Date.now();
+        if (status === "success" || now - lastEmit >= 350 || (total > 0 && completed >= total)) {
+          lastEmit = now;
+          sendEvent({
+            status,
+            completed: Number.isFinite(completed) ? completed : 0,
+            total: Number.isFinite(total) ? total : 0,
+          });
+        }
+      }
+    }
+    sendEvent({ done: true, model, success: sawSuccess });
+  } catch (err) {
+    if ((err as Error).name !== "AbortError") {
+      sendEvent({
+        error: `No se pudo conectar con Ollama en el servidor (${(err as Error).message}).`,
+      });
+    }
+  } finally {
+    if (!res.writableEnded) res.end();
+  }
+});
+
 // Arrancar Ollama en el servidor (solo administrador, multiplataforma)
 app.post("/api/ollama/start", (req: AuthedRequest, res) => {
   if (!requireAdmin(req, res)) return;
@@ -1859,10 +1954,17 @@ app.post("/api/image", async (req: AuthedRequest, res, next) => {
     const imgBase = String(clientAuth?.base || savedCustom?.base || "").trim();
     const isOpenRouterImg =
       provider === "openrouter" || imgBase.toLowerCase().includes("openrouter.ai");
+    const isGeminiNativeImg =
+      imgBase.toLowerCase().includes("generativelanguage.googleapis.com") &&
+      !/^imagen/i.test(uid.replace(/^models\//, ""));
     if (isOpenRouterImg) {
       const key = clientAuth?.apiKey || String(savedCustom?.key || "") || config.openrouterKey(cfg, false);
       if (!key) throw new api.ApiError("Falta la clave de OpenRouter. Configúrala en Ajustes → Proveedores.");
       generated = await api.generateImage(key, uid, prompt, outDir, aspect);
+    } else if (isGeminiNativeImg) {
+      const key = clientAuth?.apiKey || String(savedCustom?.key || "");
+      if (!key) throw new api.ApiError("Falta la clave de Google Gemini. Configúrala en Ajustes → Proveedores.");
+      generated = await api.generateImageGemini(key, uid, prompt, outDir, aspect);
     } else if (clientAuth && clientAuth.base && clientAuth.apiKey) {
       generated = await api.generateImageOpenAI(clientAuth.base, clientAuth.apiKey, uid, prompt, outDir);
     } else {

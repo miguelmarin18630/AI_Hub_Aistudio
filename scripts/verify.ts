@@ -237,17 +237,17 @@ function checkNoBuiltInProviders(): void {
 function checkStartupScripts(): void {
   const root = process.cwd();
   for (const file of [
-    "Iniciar_Todo.bat",
-    "Iniciar_Todo.vbs",
-    "Instalar_Inicio_Windows.bat",
-    "Instalar_AutoSync_GitHub.bat",
+    "iniciar.cmd",
+    "install.sh",
     "Actualizar_Desde_GitHub.bat",
     "Actualizar_Desde_GitHub.vbs",
+    "Subir_A_GitHub.bat",
     "Iniciar_Web.bat",
     "Iniciar_Web.vbs",
     "Iniciar_Tunel.bat",
     "Iniciar_Tunel.vbs",
-    "Iniciar_Web.command",
+    "Iniciar_Ollama.bat",
+    "Iniciar_Ollama.vbs",
   ]) {
     assert.ok(fs.existsSync(path.join(root, file)), `Falta lanzador de arranque ${file}`);
   }

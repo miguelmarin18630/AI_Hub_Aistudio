@@ -841,7 +841,20 @@ async function api(path, options = {}) {
   const text = await res.text();
   let data = null;
   if (text) {
-    try { data = JSON.parse(text); } catch { data = { error: text }; }
+    try {
+      data = JSON.parse(text);
+    } catch {
+      const trimmed = text.trim();
+      if (/^(<!doctype|<html)/i.test(trimmed)) {
+        const gatewayMsg =
+          res.status === 502 || res.status === 503 || res.status === 504
+            ? `El servidor no responde temporalmente o se está reiniciando (HTTP ${res.status}). Inténtalo de nuevo en unos segundos.`
+            : `El servidor devolvió una respuesta no válida (HTTP ${res.status}).`;
+        data = { error: gatewayMsg };
+      } else {
+        data = { error: trimmed.slice(0, 300) };
+      }
+    }
   }
   if (!res.ok) throw new Error((data && data.error) || `Error ${res.status}`);
   return data;
@@ -2207,11 +2220,16 @@ function renderDetail() {
   const tags = dedupeDetailTags(model)
     .map((tag) => `<span class="tag">${esc(tag)}</span>`)
     .join("");
+  const isAdmin = state.user?.role === "admin";
   const downloadNotice = downloadable
     ? `<div class="download-callout">
-         <div><strong>⬇ Este modelo requiere descarga previa</strong> en tu equipo antes de chatear con él.</div>
+         <div><strong>⬇ Este modelo requiere descarga previa</strong> en el servidor antes de chatear con él.</div>
          <code>ollama pull ${esc(model.uid)}</code>
-         <button type="button" id="btn-copy-pull" class="btn ghost mini" style="align-self:flex-start">📋 Copiar comando</button>
+         <div class="download-actions">
+           ${isAdmin ? `<button type="button" id="btn-pull-server" class="btn primary mini">⬇ Descargar en el servidor</button>` : ""}
+           <button type="button" id="btn-copy-pull" class="btn ghost mini">📋 Copiar comando</button>
+         </div>
+         <div id="pull-progress" class="usage-dim" hidden></div>
        </div>`
     : "";
   root.innerHTML = `
@@ -2235,9 +2253,89 @@ function renderDetail() {
   $("btn-favorite").addEventListener("click", toggleFavorite);
   $("btn-copy-id").addEventListener("click", () => copyText(model.uid));
   $("btn-copy-pull")?.addEventListener("click", () => copyText(`ollama pull ${model.uid}`));
+  $("btn-pull-server")?.addEventListener("click", () => pullOllamaModelOnServer(model));
   $("conv-title").textContent = model.name;
   $("conv-sub").textContent = `${model.provider_name} · ${model.group_label || ""} · ${model.price_text}${downloadable ? " · ⬇ Requiere descarga" : ""}`;
   loadUsage();
+}
+
+function formatBytesGB(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "";
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+  return `${(bytes / 1e6).toFixed(0)} MB`;
+}
+
+async function pullOllamaModelOnServer(model) {
+  const btn = $("btn-pull-server");
+  const progressEl = $("pull-progress");
+  if (!btn || !model || state.pullingModel) return;
+  state.pullingModel = true;
+  btn.disabled = true;
+  btn.textContent = "Descargando…";
+  if (progressEl) {
+    progressEl.hidden = false;
+    progressEl.textContent = `Iniciando descarga de ${model.uid} en el servidor…`;
+  }
+  try {
+    const res = await fetch("/api/ollama/pull", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: model.uid }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `Error HTTP ${res.status}`);
+    }
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("No se recibió progreso del servidor.");
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finished = false;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line.startsWith("data:")) continue;
+        let evt = {};
+        try { evt = JSON.parse(line.slice(5).trim()); } catch { continue; }
+        if (evt.error) throw new Error(evt.error);
+        if (evt.done) {
+          finished = true;
+          break;
+        }
+        if (progressEl) {
+          const total = Number(evt.total || 0);
+          const completed = Number(evt.completed || 0);
+          if (total > 0) {
+            const pct = Math.min(100, Math.round((completed / total) * 100));
+            progressEl.textContent = `${evt.status || "Descargando"}: ${pct}% (${formatBytesGB(completed)} / ${formatBytesGB(total)})`;
+          } else if (evt.status) {
+            progressEl.textContent = evt.status;
+          }
+        }
+      }
+    }
+    if (finished || progressEl) {
+      if (progressEl) progressEl.textContent = "Descarga completada. Actualizando catálogo…";
+      await refreshCatalog(false, [model.provider]);
+      await checkOllamaStatus();
+      toast(`Modelo ${model.uid} descargado en el servidor.`, "ok");
+    }
+  } catch (exc) {
+    toast(exc.message || "No se pudo descargar el modelo en el servidor.", "error");
+    if (progressEl) progressEl.textContent = exc.message || "Error al descargar.";
+  } finally {
+    state.pullingModel = false;
+    if ($("btn-pull-server")) {
+      $("btn-pull-server").disabled = false;
+      $("btn-pull-server").textContent = "⬇ Descargar en el servidor";
+    }
+  }
 }
 
 async function copyText(value) {

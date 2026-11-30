@@ -549,6 +549,92 @@ export async function generateImage(
   return { filePath, cost, media };
 }
 
+export async function generateImageGemini(
+  key: string,
+  model: string,
+  prompt: string,
+  outDir: string,
+  aspectRatio?: string | null
+): Promise<{ filePath: string; cost: number | null; media: string }> {
+  if (!key) throw new ApiError("Falta la clave de Google Gemini. Configúrala en Ajustes → Proveedores.");
+  const cleanModel = String(model || "").replace(/^models\//, "").trim();
+  if (!cleanModel || !/^[a-zA-Z0-9._-]+$/.test(cleanModel)) {
+    throw new ApiError("Nombre de modelo de Gemini no válido.");
+  }
+  const generationConfig: Record<string, unknown> = {
+    responseModalities: ["IMAGE", "TEXT"],
+  };
+  if (aspectRatio) {
+    generationConfig.imageConfig = { aspectRatio };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 180_000);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
+      {
+        method: "POST",
+        headers: {
+          "User-Agent": UA,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "x-goog-api-key": key,
+        },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: prompt }] }],
+          generationConfig,
+        }),
+        signal: controller.signal,
+      }
+    );
+    const text = await res.text();
+    if (!res.ok) throw new ApiError(formatHttpError(res.status, text));
+    let data: Record<string, unknown> = {};
+    try {
+      data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+    } catch {
+      throw new ApiError("La respuesta de Google Gemini no es JSON válido.");
+    }
+    const candidates = Array.isArray(data.candidates)
+      ? (data.candidates as Array<Record<string, unknown>>)
+      : [];
+    const parts = Array.isArray((candidates[0]?.content as Record<string, unknown> | undefined)?.parts)
+      ? ((candidates[0].content as Record<string, unknown>).parts as Array<Record<string, unknown>>)
+      : [];
+    let imageData = "";
+    let media = "image/png";
+    const textParts: string[] = [];
+    for (const part of parts) {
+      const inline = (part.inlineData || part.inline_data) as Record<string, unknown> | undefined;
+      if (inline && typeof inline.data === "string" && inline.data) {
+        imageData = inline.data;
+        media = String(inline.mimeType || inline.mime_type || "image/png");
+        break;
+      }
+      if (typeof part.text === "string" && part.text.trim()) {
+        textParts.push(part.text.trim());
+      }
+    }
+    if (!imageData) {
+      const note = textParts.join(" ").slice(0, 260);
+      throw new ApiError(note || "Google Gemini no devolvió ninguna imagen para esta petición.");
+    }
+    const ext = MIME_EXT[media] || "png";
+    fs.mkdirSync(outDir, { recursive: true });
+    const filePath = path.join(outDir, `${timestamp()}-${slugModel(cleanModel)}.${ext}`);
+    fs.writeFileSync(filePath, Buffer.from(imageData, "base64"));
+    return { filePath, cost: null, media };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    if ((err as Error).name === "AbortError") {
+      throw new ApiError("La generación de imagen ha tardado demasiado (timeout).");
+    }
+    throw new ApiError(`Sin conexión con Google Gemini: ${(err as Error).message}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function generateImageOpenAI(
   base: string,
   key: string,
