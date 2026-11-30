@@ -18,3 +18,12 @@ To https://github.com/miguelmarin18630/AI_Hub_Aistudio.git
 To https://github.com/miguelmarin18630/AI_Hub_Aistudio.git
    167b0e6..5a34538  main -> main
 [29/11/2026 12:05:35,79] Cambios subidos correctamente. 
+[main 972bd54] manual-sync: 2026-11-30 1739
+ 4 files changed, 530 insertions(+)
+ create mode 100644 fix.py
+ create mode 100644 fix_dedup.py
+ create mode 100644 fix_generator.py
+ create mode 100644 src/custom.ts.fixed
+To https://github.com/miguelmarin18630/AI_Hub_Aistudio.git
+   3ac0d67..972bd54  main -> main
+[30/11/2026 17:39:58,81] Cambios subidos correctamente. 
