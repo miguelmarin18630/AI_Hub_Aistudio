@@ -2067,7 +2067,9 @@ app.get("/api/media", (req: AuthedRequest, res) => {
 // Central error handler
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
   if (err instanceof api.ApiError) {
-    res.status(502).json({ error: err.message });
+    console.error("[api]", err.message);
+    const code = err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 422;
+    res.status(code).json({ error: err.message });
     return;
   }
   if (err instanceof agent.ToolError) {

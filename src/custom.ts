@@ -204,6 +204,11 @@ const NOT_CHAT = [
   "rerank",
   "davinci-002",
   "babbage-002",
+  "robotics",
+  "streaming-preview",
+  "-live",
+  "bidi",
+  "veo-",
 ];
 const IMAGE_WORDS = ["image", "dall-e", "imagen", "flux", "gpt-image"];
 const VISION_WORDS = [

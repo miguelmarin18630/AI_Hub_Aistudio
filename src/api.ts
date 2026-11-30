@@ -8,9 +8,11 @@ export const OLLAMA = process.env.OLLAMA_URL || "http://127.0.0.1:11434";
 const UA = `AIHub/${APP_VERSION} (Node; +https://openrouter.ai)`;
 
 export class ApiError extends Error {
-  constructor(message: string) {
+  statusCode: number;
+  constructor(message: string, statusCode = 422) {
     super(message);
     this.name = "ApiError";
+    this.statusCode = statusCode >= 400 && statusCode < 500 ? statusCode : 422;
   }
 }
 
@@ -105,7 +107,7 @@ export async function requestJson<T = Record<string, unknown>>(
     });
     const text = await res.text();
     if (!res.ok) {
-      throw new ApiError(formatHttpError(res.status, text));
+      throw new ApiError(formatHttpError(res.status, text), res.status);
     }
     if (!text) return {} as T;
     try {
@@ -568,7 +570,7 @@ export async function generateImageGemini(
     generationConfig.imageConfig = { aspectRatio };
   }
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 180_000);
+  const timer = setTimeout(() => controller.abort(), 90_000);
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cleanModel)}:generateContent`,
@@ -588,7 +590,7 @@ export async function generateImageGemini(
       }
     );
     const text = await res.text();
-    if (!res.ok) throw new ApiError(formatHttpError(res.status, text));
+    if (!res.ok) throw new ApiError(formatHttpError(res.status, text), res.status);
     let data: Record<string, unknown> = {};
     try {
       data = text ? (JSON.parse(text) as Record<string, unknown>) : {};
