@@ -1516,7 +1516,27 @@ async function checkOllamaStatus() {
     dot.title = "No se pudo comprobar Ollama";
   }
 }
-  const data = await api("/api/catalog");
+
+function firstFitModel(models) {
+  if (!state.hardware) return null;
+  const cap = state.hardware.capacity_gb || 0;
+  if (!cap) return null;
+  const ordered = [...models].sort((a, b) => {
+    const fa = isModelLocal(a) && modelFit(a)?.fit !== "no" ? 2 : (isModelDownloadable(a) ? 1 : 0);
+    const fb = isModelLocal(b) && modelFit(b)?.fit !== "no" ? 2 : (isModelDownloadable(b) ? 1 : 0);
+    if (fa !== fb) return fb - fa;
+    return (b.relevance_score || 0) - (a.relevance_score || 0);
+  });
+  for (const m of ordered) {
+    if (m.category !== "code" || !m.free) continue;
+    const fit = modelFit(m);
+    if (!fit) continue;
+    if (fit.fit === "ok" || fit.fit === "tight") return m;
+  }
+  return null;
+}
+
+async function loadCatalog() {
   setVersion(data.version);
   state.baseProviders = data.base_providers || data.providers || [];
   state.presets = data.presets || (data.settings && data.settings.presets) || [];
@@ -1538,27 +1558,6 @@ async function checkOllamaStatus() {
   if (state.providers.length > 0 && !state.models.length) {
     await refreshCatalog(false);
   }
-  function firstFitModel(models) {
-  if (!state.hardware) return null;
-  const cap = state.hardware.capacity_gb || 0;
-  if (!cap) return null;
-  // Prioridad: instalados primero, luego downloadable, luego los demás gratuitos
-  const ordered = [...models].sort((a, b) => {
-    const fa = isModelLocal(a) && modelFit(a)?.fit !== "no" ? 2 : (isModelDownloadable(a) ? 1 : 0);
-    const fb = isModelLocal(b) && modelFit(b)?.fit !== "no" ? 2 : (isModelDownloadable(b) ? 1 : 0);
-    if (fa !== fb) return fb - fa;
-    return (b.relevance_score || 0) - (a.relevance_score || 0);
-  });
-  for (const m of ordered) {
-    if (m.category !== "code" || !m.free) continue;
-    const fit = modelFit(m);
-    if (!fit) continue; // no sabemos si cabe; ser conservador
-    if (fit.fit === "ok" || fit.fit === "tight") return m;
-    // Si ni "ok" ni "tight", sigue buscando; si todos son "no", devuelve null
-  }
-  return null;
-}
-
 if (!state.selected && state.models.length) {
     const fitModel = firstFitModel(state.models);
     if (fitModel) selectModel(fitModel, false);

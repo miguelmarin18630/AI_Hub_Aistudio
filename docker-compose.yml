@@ -1,0 +1,50 @@
+version: "3.8"
+
+services:
+  ai-hub-web:
+    build: .
+    container_name: ai-hub-web
+    ports:
+      - "3000:3000"
+    volumes:
+      - ai-hub-data:/data
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - HOST=0.0.0.0
+      - AIHUB_DATA_DIR=/data
+      # Descomenta y configura si usas Ollama en el mismo servidor:
+      # - OLLAMA_URL=http://ollama:11434
+      # Descomenta si usas un proxy:
+      # - HTTP_PROXY=
+      # - HTTPS_PROXY=
+      # - NO_PROXY=localhost,127.0.0.1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # Descomenta para ejecutar Ollama en el mismo servidor (requiere GPU para buen rendimiento):
+  # ollama:
+  #   image: ollama/ollama:latest
+  #   container_name: ollama
+  #   ports:
+  #     - "11434:11434"
+  #   volumes:
+  #     - ollama-data:/root/.ollama
+  #   restart: unless-stopped
+  #   # Para GPU NVIDIA, descomenta:
+  #   # deploy:
+  #   #   resources:
+  #   #     reservations:
+  #   #       devices:
+  #   #         - driver: nvidia
+  #   #           count: all
+  #   #           capabilities: [gpu]
+
+volumes:
+  ai-hub-data:
+  # ollama-data:
