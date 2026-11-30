@@ -1,0 +1,341 @@
+# AI Hub — Memoria de despliegue y manual de funcionamiento
+
+> Última actualización: 30/11/2026 · versión de la app **1.14.0** · commit **3cee2d1**
+
+---
+
+## 1. Resumen
+
+La app **AI Hub** (chat con modelos de IA) ya no depende del PC. Corre en una máquina
+virtual **gratuita y siempre encendida** de Oracle Cloud, y se publica en internet a través
+de un túnel de Cloudflare:
+
+```
+Móvil / PC  ──HTTPS──▶  Cloudflare (aistudio.marinweb.org)
+                              │  túnel saliente (QUIC)
+                              ▼
+                    Servidor Oracle (Ubuntu 22.04 ARM)
+                       ├─ ai-hub-web  (Node, :3000)
+                       ├─ cloudflared (túnel)
+                       └─ ollama      (127.0.0.1:11434, opcional)
+```
+
+- **URL:** https://aistudio.marinweb.org/
+- **No hay puertos abiertos a internet.** El túnel es *saliente*: el servidor conecta con
+  Cloudflare y Cloudflare le manda el tráfico. Ollama escucha solo en `127.0.0.1`.
+- **El PC ya no hace falta** para que la web funcione: ni servidor Node, ni túnel, ni Ollama.
+
+---
+
+## 2. Datos del servidor
+
+| Dato | Valor |
+|---|---|
+| Proveedor | Oracle Cloud Always Free |
+| Región | `me-jeddah-1` |
+| Forma | `VM.Standard.A1.Flex` · 4 OCPU · 24 GB RAM (ARM aarch64) |
+| Sistema | Ubuntu 22.04.5 LTS (kernel 6.8) |
+| IP pública reservada | `130.110.100.145` |
+| Usuario SSH | `ubuntu` |
+| Clave SSH (PC) | `C:\Proyectos\ssh-key-2026-11-29.key` |
+| Node / npm | v22.23.5 / 10.9.9 |
+| Código | `/home/ubuntu/AI_Hub_Aistudio` |
+| Datos de la app | `/var/lib/ai-hub/web` (`AIHUB_DATA_DIR=/var/lib/ai-hub`) |
+| Disco | 45 GB (≈ 36 GB libres antes de los modelos) |
+
+### Conectarse
+
+```powershell
+ssh -i "C:\Proyectos\ssh-key-2026-11-29.key" ubuntu@130.110.100.145
+```
+
+> **La ventana SSH se puede cerrar sin problema.** Los tres servicios corren bajo `systemd`
+> y siguen funcionando aunque cierres la sesión, apagues el PC o se caiga la conexión.
+
+---
+
+## 3. Servicios (systemd)
+
+| Servicio | Qué hace | Arranque automático |
+|---|---|---|
+| `ai-hub-web` | App Node en el puerto 3000 | `enabled` ✅ |
+| `cloudflared` | Túnel a Cloudflare | `enabled` ✅ |
+| `ollama` | Modelos locales en `127.0.0.1:11434` | `enabled` ✅ |
+
+### `ai-hub-web` (`/etc/systemd/system/ai-hub-web.service`)
+
+```ini
+[Unit]
+Description=AI Hub Web
+After=network.target
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/AI_Hub_Aistudio
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=HOST=0.0.0.0
+Environment=AIHUB_DATA_DIR=/var/lib/ai-hub
+ExecStart=/usr/bin/node server.ts
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+```
+
+> Corre como `ubuntu` (no root) y se reinicia solo si falla.
+
+### `cloudflared` (`/etc/cloudflared/config.yml`)
+
+```yaml
+tunnel: e6f61b7a-2a3a-47ce-b8e8-8bca5fdb50f4
+credentials-file: /home/ubuntu/.cloudflared/e6f61b7a-2a3a-47ce-b8e8-8bca5fdb50f4.json
+ingress:
+  - hostname: aistudio.marinweb.org
+    service: http://localhost:3000
+  - service: http_status:404
+```
+
+- Túnel: **`aistudio`** · ID `e6f61b7a-2a3a-47ce-b8e8-8bca5fdb50f4`
+- DNS: `aistudio.marinweb.org` → CNAME a `<túnel>.cfargotunnel.com` (nube naranja / proxied)
+
+### `ollama`
+
+- Escucha **solo** en `127.0.0.1:11434` → no accesible desde fuera.
+- Los modelos se guardan en `/usr/share/ollama/.ollama/models`.
+
+---
+
+## 4. Historial de lo que se hizo
+
+### 4.1 Código de la app (local)
+
+- **Detección de hardware** (`src/hardware.ts`): RAM total/libre, GPU (nvidia-smi / WMI) y
+  VRAM, con caché de 5 minutos.
+- **Aviso de "cabe / no cabe"** en la lista de modelos:
+  `✓ Cabe`, `⚠ Justo`, `✕ No cabe`, `☁ Nube`, `⏳ Límite`.
+  Fórmula: `necesita = tamaño × 1,12 + 0,6 GB` frente a `capacidad = RAM total − reservado`
+  (reservado = 20 % de la RAM, entre 2 y 6 GB).
+- Los modelos que **no caben** se marcan en rojo y **no se autoseleccionan**.
+- Los modelos con **límite de free-tier** se marcan aparte y se saltan en el auto-cambio.
+- Endpoints nuevos: `/api/hardware`, `/api/ollama/status`, `/api/ollama/start`,
+  `/api/ollama/delete`; contexto real por modelo vía `/api/show`.
+- Botón de borrar modelo, filtro "Solo los que caben", rediseño del botón copiar.
+- Arreglo del `JSON` mal formado en el cuerpo de las peticiones.
+
+### 4.2 Servidor Oracle
+
+1. Instancia `VM.Standard.A1.Flex` creada (1 OCPU / 6 GB) y luego ampliada a
+   **4 OCPU / 24 GB** (parando la instancia, Edit → Shape → Start).
+2. Ubuntu actualizado, Node.js 22 instalado, repo clonado, `npm install` + build.
+3. Servicio `ai-hub-web` creado y habilitado; responde en `localhost:3000`.
+4. `cloudflared` instalado en `/usr/local/bin`, `tunnel login`, servicio creado y habilitado.
+5. DNS reapuntado al túnel nuevo (ver incidencia 5.1).
+6. `ollama` instalado y habilitado, escuchando solo en localhost.
+7. Servicio cambiado de `User=root` a `User=ubuntu` + `chown` del repo y de los datos
+   (arregla el `EACCES` de `npm install`).
+
+### 4.3 PC local
+
+- Servicio `Cloudflared` de Windows **detenido y deshabilitado**.
+- Eliminados `Iniciar_Todo.bat` / `.vbs`; nuevo `iniciar.cmd` (web + túnel en pestañas).
+- `Iniciar_Ollama.bat` con `OLLAMA_VULKAN=0` (la GPU AMD R5 M330 provoca cuelgues con Vulkan),
+  `OLLAMA_KEEP_ALIVE=30m`, `OLLAMA_HOST=127.0.0.1:11434`.
+- Tareas programadas **`AI Hub Web`** (python antiguo) y **`Cloudflare Tunnel AI Hub`**
+  (túnel viejo) → **deshabilitadas** para que no compitan con el servidor.
+
+---
+
+## 5. Incidencias resueltas
+
+### 5.1 Error 1033 de Cloudflare
+
+**Síntoma:** la web devuelve `Error 1033 · Cloudflare Tunnel error`.
+**Causa:** el DNS de `aistudio.marinweb.org` seguía apuntando al túnel viejo del PC
+(`a03b430f-…`), que ya no existía.
+**Solución:**
+
+```bash
+cloudflared tunnel route dns --overwrite-dns e6f61b7a-2a3a-47ce-b8e8-8bca5fdb50f4 aistudio.marinweb.org
+```
+
+Tarda **4–5 minutos** en propagar en el edge de Cloudflare. Si vuelve a pasar:
+
+```bash
+cloudflared tunnel list          # el túnel debe tener conexiones
+sudo systemctl status cloudflared
+```
+
+### 5.2 Pantalla negra
+
+**Síntoma:** la página carga pero se queda en negro (sin login).
+**Causa:** el servidor servía un `public/app.js` antiguo con un `await` fuera de una función
+`async` (`SyntaxError: await is only valid in async functions`), que rompía todo el JS.
+El arreglo existía en local pero **no se había subido a GitHub**.
+**Solución:** commit `3cee2d1` + `git pull` en el servidor + reinicio. Para comprobar:
+
+```bash
+node --check public/app.js     # debe salir sin errores
+```
+
+### 5.3 `npm install` con `EACCES`
+
+**Causa:** `node_modules` se instaló como `root` y el servicio también corría como `root`.
+**Solución:** `sudo chown -R ubuntu:ubuntu ~/AI_Hub_Aistudio /var/lib/ai-hub` y
+`User=ubuntu` en el unit. Ya se puede hacer `npm install` sin `sudo`.
+
+---
+
+## 6. Funcionamiento diario
+
+### Abrir la app
+
+- Desde cualquier sitio: **https://aistudio.marinweb.org/**
+- Primer acceso: se crea el **código maestro de administrador** (mín. 6 caracteres).
+- Desde 🔑 **Accesos** se generan códigos de invitación para otras personas.
+
+### ¿Hay que arrancar algo en el PC?
+
+**No.** Ni servidor, ni túnel, ni Ollama. Todo vive en Oracle y arranca solo al reiniciar
+la máquina (`enabled`).
+
+### Actualizar la app (flujo Git)
+
+En el PC:
+
+```powershell
+cd C:\Proyectos\AI_Hub_Aistudio
+# opción A: doble clic en Subir_A_GitHub.bat
+# opción B:
+git add -A; git commit -m "cambios"; git push origin main
+```
+
+En el servidor:
+
+```bash
+cd ~/AI_Hub_Aistudio
+git pull
+npm install
+sudo systemctl restart ai-hub-web
+```
+
+Para traer cambios del servidor al PC: `Actualizar_Desde_GitHub.bat`.
+
+### Comandos útiles (servidor)
+
+```bash
+# Estado
+sudo systemctl status ai-hub-web cloudflared ollama
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000
+
+# Logs en vivo
+sudo journalctl -u ai-hub-web -f
+sudo journalctl -u cloudflared -f
+sudo journalctl -u ollama -f
+
+# Reiniciar
+sudo systemctl restart ai-hub-web
+sudo systemctl restart cloudflared
+
+# Tras reiniciar la VM, comprobar que todo volvió
+systemctl is-active ai-hub-web cloudflared ollama
+```
+
+### Cortafuegos
+
+```bash
+sudo ufw allow OpenSSH
+sudo ufw --force enable
+```
+
+Solo hace falta SSH. **No abras el 3000 ni el 11434**: el túnel entra por localhost.
+
+---
+
+## 7. Ollama en el servidor
+
+- Servicio: `ollama.service` (`enabled`), API en `http://127.0.0.1:11434`.
+- Sin GPU: todo va por CPU (4 núcleos). Velocidad orientativa: **3B ≈ 8–10 tok/s**,
+  **7–8B ≈ 3–5 tok/s**. Para respuestas rápidas, usa proveedores remotos.
+
+### Modelos instalados
+
+| Modelo | Uso | Tamaño aprox. |
+|---|---|---|
+| `qwen2.5-coder:7b` | Código | 4,7 GB |
+| `qwen2.5-coder:1.5b` | Código ultrarrápido | 1,0 GB |
+| `llama3.2:3b` | Chat general rápido | 2,0 GB |
+| `gemma3:4b` | General + visión | 3,3 GB |
+| `qwen3:8b` | Chat/razonamiento moderno | 5,2 GB |
+| `deepseek-r1:8b` | Razonamiento paso a paso | 4,9 GB |
+
+Todos caben en los 24 GB de RAM (la app los marca con **✓ Cabe**).
+Candidatos que también caben pero no se descargaron por espacio en disco:
+`qwen2.5:7b` (4,7 GB), `mistral:7b` (4,4 GB), `llava:7b` (4,7 GB), `qwen2.5vl:7b` (6 GB),
+`qwen2.5-coder:14b` (9 GB), `phi4:14b` (9,1 GB).
+
+### Añadirlos a la app
+
+⚙ **Ajustes → Proveedores → preset "Ollama (Local)"**
+(base `http://127.0.0.1:11434/v1`, sin clave) → Añadir.
+
+### Comandos
+
+```bash
+ollama list                      # modelos instalados
+ollama pull <modelo>             # descargar
+ollama rm <modelo>               # borrar (libera disco)
+ollama ps                        # qué está cargado ahora
+ollama run llama3.2:3b "hola"    # prueba rápida (Ctrl+D para salir)
+df -h /                          # espacio libre
+```
+
+---
+
+## 8. Copias de seguridad
+
+Los datos importantes son **solo** `/var/lib/ai-hub` (usuarios, códigos, vault, ajustes).
+
+```bash
+# Crear copia en el servidor
+sudo tar czf ~/aihub-backup-$(date +%F).tar.gz -C /var/lib ai-hub
+
+# Traerla al PC
+scp -i "C:\Proyectos\ssh-key-2026-11-29.key" ubuntu@130.110.100.145:~/aihub-backup-*.tar.gz .
+```
+
+Restaurar:
+
+```bash
+sudo systemctl stop ai-hub-web
+sudo tar xzf aihub-backup-FECHA.tar.gz -C /var/lib
+sudo chown -R ubuntu:ubuntu /var/lib/ai-hub
+sudo systemctl start ai-hub-web
+```
+
+---
+
+## 9. Si algo deja de funcionar
+
+| Síntoma | Qué mirar |
+|---|---|
+| Error 1033 | `cloudflared tunnel list` (conexiones) y DNS del hostname |
+| Error 502/530 | `systemctl status ai-hub-web`, `curl localhost:3000` |
+| Pantalla negra | `node --check public/app.js`, consola del navegador |
+| "No se puede conectar con Ollama" | `systemctl status ollama`, `ollama list` |
+| Tras reiniciar la VM | `systemctl is-active ai-hub-web cloudflared ollama` |
+| Disco lleno | `df -h /`, `ollama rm <modelo>` |
+
+---
+
+## 10. Archivos de referencia del repo
+
+| Archivo | Para qué |
+|---|---|
+| `DEPLOY.md` | Guía de despliegue (Docker, Linux, Oracle, Raspberry Pi) |
+| `Dockerfile` / `docker-compose.yml` | Despliegue alternativo en contenedor |
+| `install.sh` | Instalador para Linux (systemd) |
+| `iniciar.cmd` | Lanzador local del PC (web + túnel) |
+| `Iniciar_Ollama.bat` | Arranca Ollama en el PC sin Vulkan |
+| `Subir_A_GitHub.bat` / `Actualizar_Desde_GitHub.bat` | Sincronización con GitHub |
+| `MEMORIA_DESPLIEGUE.md` | Este documento |
