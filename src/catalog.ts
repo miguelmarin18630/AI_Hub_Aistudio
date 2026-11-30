@@ -595,9 +595,13 @@ function displayName(name: string): string {
 
 export function buildOpenRouterText(raw: Array<Record<string, unknown>>): ModelData[] {
   const models: ModelData[] = [];
+  const seenIds = new Set<string>();
   for (const item of raw) {
     const uid = String(item.id || "").trim();
     if (!uid || uid.endsWith(":batch")) continue;
+    const uniqueKey = `openrouter:${uid}`;
+    if (seenIds.has(uniqueKey)) continue;
+    seenIds.add(uniqueKey);
     const arch = (item.architecture || {}) as Record<string, unknown>;
     const outputs = Array.isArray(arch.output_modalities)
       ? (arch.output_modalities as string[])
