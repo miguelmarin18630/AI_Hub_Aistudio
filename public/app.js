@@ -2388,7 +2388,7 @@ async function toggleFavorite() {
 function renderCenterMode() {
   const model = state.selected;
   const isGenerator = model && (model.category === "image" || model.category === "video");
-  $("composer").hidden = !!isGenerator;
+  // Mantener el row de adjuntos visible para chat sin proyecto
   $("generator").hidden = !isGenerator;
   if (!isGenerator) return;
   const isVideo = model.category === "video";
