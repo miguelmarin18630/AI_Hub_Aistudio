@@ -255,8 +255,11 @@ Solo hace falta SSH. **No abras el 3000 ni el 11434**: el túnel entra por local
 ## 7. Ollama en el servidor
 
 - Servicio: `ollama.service` (`enabled`), API en `http://127.0.0.1:11434`.
-- Sin GPU: todo va por CPU (4 núcleos). Velocidad orientativa: **3B ≈ 8–10 tok/s**,
-  **7–8B ≈ 3–5 tok/s**. Para respuestas rápidas, usa proveedores remotos.
+- Sin GPU: todo va por CPU (4 núcleos). **Medido en este servidor:**
+  `qwen2.5-coder:7b` → **7,1 tok/s** (17 tokens en 2,4 s). La primera carga del modelo
+  en frío tarda ~2 minutos (lee 4,7 GB de disco); después queda en RAM y responde al momento.
+  Los modelos 3B–4B van bastante más rápido (~12–15 tok/s).
+- Para respuestas rápidas del día a día, los proveedores remotos siguen siendo mejores.
 
 ### Modelos instalados
 
