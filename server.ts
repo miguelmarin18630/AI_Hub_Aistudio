@@ -1446,15 +1446,63 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
     return;
   }
 
+  const MAX_TEXT_CHARS = 120_000;
+  const MAX_IMAGE_CHARS = 3_600_000; // ~2,7 MB en base64
+  const MAX_IMAGES_PER_MESSAGE = 6;
+  const MAX_TOTAL_IMAGES = 12;
+  const normalizeChatContent = (value: unknown): ChatMessage["content"] | null => {
+    if (typeof value === "string") {
+      if (!value.trim()) return null;
+      return value.slice(0, MAX_TEXT_CHARS);
+    }
+    if (!Array.isArray(value)) return null;
+    const parts: Array<Record<string, unknown>> = [];
+    let images = 0;
+    let textChars = 0;
+    for (const part of value) {
+      if (!part || typeof part !== "object") continue;
+      const type = String((part as Record<string, unknown>).type || "");
+      if (type === "text") {
+        const text = String((part as Record<string, unknown>).text || "");
+        if (!text.trim()) continue;
+        parts.push({ type: "text", text: text.slice(0, MAX_TEXT_CHARS) });
+        textChars += text.length;
+        continue;
+      }
+      if (type === "image_url" && images < MAX_IMAGES_PER_MESSAGE) {
+        const url = String(((part as Record<string, unknown>).image_url as Record<string, unknown>)?.url || "");
+        if (!/^data:image\/(png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i.test(url)) continue;
+        if (url.length > MAX_IMAGE_CHARS) continue;
+        parts.push({ type: "image_url", image_url: { url } });
+        images++;
+      }
+    }
+    if (!images && !textChars) return null;
+    if (!parts.length) return null;
+    // El proveedor necesita algo de texto aunque solo se envíen imágenes.
+    if (!parts.some((part) => part.type === "text")) {
+      parts.unshift({ type: "text", text: "Describe la imagen." });
+    }
+    return parts as ChatMessage["content"];
+  };
+
   const messages: ChatMessage[] = [];
+  let imageBudget = MAX_TOTAL_IMAGES;
   for (const item of rawMessages.slice(-MAX_HISTORY)) {
     if (!item || typeof item !== "object") continue;
     const role = String(item.role || "");
-    const content = item.content;
-    if ((role !== "user" && role !== "assistant") || typeof content !== "string" || !content.trim()) {
-      continue;
+    if (role !== "user" && role !== "assistant") continue;
+    let content = normalizeChatContent(item.content);
+    if (!content) continue;
+    if (Array.isArray(content)) {
+      const imgs = content.filter((part) => part && part.type === "image_url").slice(0, Math.max(0, imageBudget));
+      imageBudget -= imgs.length;
+      content = content.filter((part) => !part || part.type !== "image_url" || imgs.includes(part));
+      if (!content.some((part) => part && part.type === "text")) {
+        content.unshift({ type: "text", text: "Describe la imagen." });
+      }
     }
-    messages.push({ role, content: content.slice(0, 120_000) });
+    messages.push({ role, content });
   }
   if (!messages.length || messages[messages.length - 1].role !== "user") {
     res.status(400).json({ error: "Falta el mensaje del usuario." });
@@ -1540,7 +1588,7 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
         const msgs = [...built.messages];
         let finished = false;
         for (let round = 0; round < TOOL_ROUNDS; round++) {
-          const response = await api.chatOllamaTools(uid, msgs, agent.TOOLS, ollamaBase);
+          const response = await api.chatOllamaTools(uid, chat.toOllamaMessages(msgs), agent.TOOLS, ollamaBase);
           addUsageTotals(usageTotal, (response.usage || {}) as Record<string, unknown>);
           const choices = Array.isArray(response.choices) ? response.choices : [{}];
           const message = ((choices[0] as Record<string, unknown>)?.message || {}) as Record<
@@ -1591,7 +1639,7 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
       } else {
         const stats = await api.streamOllamaChat(
           uid,
-          built.messages,
+          chat.toOllamaMessages(built.messages),
           (text) => sendEvent({ type: "delta", text }),
           abortController.signal,
           ollamaBase

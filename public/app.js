@@ -1298,9 +1298,15 @@ function bindEvents() {
   $("btn-clear").addEventListener("click", clearChat);
   $("btn-send").addEventListener("click", () => sendChat());
   $("btn-attach")?.addEventListener("click", () => $("file-input").click());
+  $("btn-attach-image")?.addEventListener("click", () => $("image-input").click());
   $("file-input")?.addEventListener("change", async (event) => {
     const input = event.target;
-    await addAttachments(input.files);
+    await addAttachments(input.files, "file");
+    input.value = "";
+  });
+  $("image-input")?.addEventListener("change", async (event) => {
+    const input = event.target;
+    await addAttachments(input.files, "image");
     input.value = "";
   });
   $("attachments")?.addEventListener("click", (event) => {
@@ -2396,7 +2402,7 @@ function renderCenterMode() {
 
 /* ------------------------------------------------------------------ chat */
 
-function addMessage(kind, text) {
+function addMessage(kind, text, extras = null) {
   const root = $("messages");
   const item = document.createElement("div");
   item.className = "msg " + kind;
@@ -2420,8 +2426,35 @@ function addMessage(kind, text) {
           more.remove();
         });
         body.appendChild(more);
-      } else {
+      } else if (full) {
         body.innerHTML = esc(full);
+      }
+      if (Array.isArray(extras) && extras.length) {
+        const images = extras.filter((file) => file && file.kind === "image" && file.dataUrl);
+        const files = extras.filter((file) => file && file.kind !== "image");
+        if (files.length) {
+          const tagBox = document.createElement("div");
+          tagBox.className = "msg-files";
+          for (const file of files) {
+            const tag = document.createElement("span");
+            tag.className = "msg-file-tag";
+            tag.textContent = `📄 ${file.name}`;
+            tagBox.appendChild(tag);
+          }
+          body.appendChild(tagBox);
+        }
+        if (images.length) {
+          const imgBox = document.createElement("div");
+          imgBox.className = "msg-images";
+          for (const file of images) {
+            const img = document.createElement("img");
+            img.src = file.dataUrl;
+            img.alt = file.name;
+            img.title = `${file.name}${file.width ? ` · ${file.width}×${file.height}` : ""}`;
+            imgBox.appendChild(img);
+          }
+          body.appendChild(imgBox);
+        }
       }
     } else {
       body.innerHTML = markdown(text);
@@ -2526,14 +2559,26 @@ function restoreLocalConversation() {
 
 async function saveConversation() {
   try {
-    localStorage.setItem("aihub.conversation", JSON.stringify(state.messages || []));
+    // Las imágenes van en línea solo en la sesión actual; en disco se guarda el texto.
+    const lightweight = (state.messages || []).map((msg) => {
+      if (!Array.isArray(msg.content)) return msg;
+      const text = textOf(msg.content);
+      const images = msg.content.filter((part) => part && part.type === "image_url").length;
+      return {
+        role: msg.role,
+        content: images
+          ? `${text}${text ? "\n\n" : ""}🖼 ${images} imagen${images === 1 ? "" : "es"} adjunta${images === 1 ? "" : "s"}`
+          : text,
+      };
+    });
+    localStorage.setItem("aihub.conversation", JSON.stringify(lightweight));
   } catch {
     /* ignore */
   }
   if (!state.vault) return;
   if (!(state.messages || []).some((item) => item.role === "user")) return;
   if (!(state.messages || []).some((item) => item.role === "assistant" && textOf(item.content).trim())) return;
-  const firstUser = (state.messages.find((m) => m.role === "user")?.content || "").split(/\s+/).join(" ").trim();
+  const firstUser = textOf(state.messages.find((m) => m.role === "user")?.content || "").split(/\s+/).join(" ").trim();
   const title = firstUser.length > 60 ? `${firstUser.slice(0, 57)}…` : firstUser || "Chat sin título";
   const record = {
     id: state.conversationId || String(Date.now()),
@@ -2768,12 +2813,38 @@ function findNextFreeModel(providerId, excludeUids = []) {
 const ATTACH_MAX_FILES = 8;
 const ATTACH_MAX_BYTES = 256 * 1024;
 const ATTACH_MAX_TOTAL = 700 * 1024;
+const ATTACH_MAX_IMAGES = 5;
+const IMAGE_MAX_SIDE = 1600;
+const IMAGE_MAX_CHARS = 3_500_000; // ~2,6 MB ya codificada en base64
+const IMAGE_TOTAL_CHARS = 9_000_000; // ~7 MB en total
 
 function fmtBytes(value) {
   const n = Number(value || 0);
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// ¿El modelo elegido entiende imágenes? Mismo criterio que el catálogo.
+function modelSeesImages(model) {
+  if (!model) return false;
+  if (model.group === "vision") return true;
+  const tags = (model.tags || []).map((tag) => String(tag).toLowerCase());
+  if (tags.some((tag) => tag.includes("visi") || tag.includes("vision") || tag.includes("multimodal"))) {
+    return true;
+  }
+  const name = `${model.uid || ""} ${model.name || ""}`;
+  return /vision|llava|pixtral|moondream|internvl|molmo|gemma3|(^|[^a-z])vl([^a-z]|$)|qwen[0-9.]*vl/i.test(name);
+}
+
+function attachmentCounts() {
+  const list = state.attachments || [];
+  return {
+    files: list.filter((item) => item.kind !== "image").length,
+    images: list.filter((item) => item.kind === "image").length,
+    fileBytes: list.filter((item) => item.kind !== "image").reduce((sum, item) => sum + item.size, 0),
+    imageChars: list.filter((item) => item.kind === "image").reduce((sum, item) => sum + (item.dataUrl || "").length, 0),
+  };
 }
 
 function renderAttachments() {
@@ -2784,48 +2855,158 @@ function renderAttachments() {
   box.hidden = !list.length;
   list.forEach((file, index) => {
     const chip = document.createElement("span");
-    chip.className = "attach-chip";
-    chip.innerHTML =
-      `<span class="attach-name" title="${esc(file.name)}">📄 ${esc(file.name)}</span>` +
-      `<span class="attach-size">${fmtBytes(file.size)}</span>` +
-      `<button type="button" class="attach-remove" data-attach-remove="${index}" title="Quitar">✕</button>`;
+    chip.className = "attach-chip" + (file.kind === "image" ? " image" : "");
+    if (file.kind === "image" && file.dataUrl) {
+      const thumb = document.createElement("img");
+      thumb.className = "attach-thumb";
+      thumb.src = file.dataUrl;
+      thumb.alt = file.name;
+      chip.appendChild(thumb);
+    } else {
+      const icon = document.createElement("span");
+      icon.textContent = "📄";
+      chip.appendChild(icon);
+    }
+    const name = document.createElement("span");
+    name.className = "attach-name";
+    name.title = file.name;
+    name.textContent = file.name;
+    chip.appendChild(name);
+    const size = document.createElement("span");
+    size.className = "attach-size";
+    size.textContent = fmtBytes(file.size);
+    chip.appendChild(size);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "attach-remove";
+    remove.dataset.attachRemove = String(index);
+    remove.title = "Quitar";
+    remove.textContent = "✕";
+    chip.appendChild(remove);
     box.appendChild(chip);
   });
 }
 
-async function addAttachments(files) {
-  const incoming = Array.from(files || []);
-  let total = (state.attachments || []).reduce((sum, item) => sum + item.size, 0);
-  for (const file of incoming) {
-    if (state.attachments.length >= ATTACH_MAX_FILES) {
-      toast(`Puedes adjuntar como máximo ${ATTACH_MAX_FILES} archivos.`, "error");
-      break;
-    }
-    if (file.size > ATTACH_MAX_BYTES) {
-      toast(`${file.name}: supera el máximo de ${fmtBytes(ATTACH_MAX_BYTES)}.`, "error");
-      continue;
-    }
-    if (file.size === 0) {
-      toast(`${file.name}: está vacío.`, "error");
-      continue;
-    }
-    if (total + file.size > ATTACH_MAX_TOTAL) {
-      toast(`Los adjuntos superan ${fmtBytes(ATTACH_MAX_TOTAL)} en total.`, "error");
-      break;
-    }
-    let text = "";
-    try {
-      text = await file.text();
-    } catch {
-      toast(`${file.name}: no se pudo leer.`, "error");
-      continue;
-    }
-    if (text.includes("\u0000")) {
-      toast(`${file.name}: parece binario. Solo se admiten archivos de texto.`, "error");
-      continue;
-    }
-    state.attachments.push({ name: file.name, size: file.size, text });
-    total += file.size;
+async function addFileAttachment(file) {
+  const counts = attachmentCounts();
+  if (counts.files >= ATTACH_MAX_FILES) {
+    toast(`Puedes adjuntar como máximo ${ATTACH_MAX_FILES} archivos.`, "error");
+    return;
+  }
+  if (file.size > ATTACH_MAX_BYTES) {
+    toast(`${file.name}: supera el máximo de ${fmtBytes(ATTACH_MAX_BYTES)}.`, "error");
+    return;
+  }
+  if (file.size === 0) {
+    toast(`${file.name}: está vacío.`, "error");
+    return;
+  }
+  if (counts.fileBytes + file.size > ATTACH_MAX_TOTAL) {
+    toast(`Los archivos de texto superan ${fmtBytes(ATTACH_MAX_TOTAL)} en total.`, "error");
+    return;
+  }
+  let text = "";
+  try {
+    text = await file.text();
+  } catch {
+    toast(`${file.name}: no se pudo leer.`, "error");
+    return;
+  }
+  if (text.includes("\u0000")) {
+    toast(`${file.name}: parece binario. Para imágenes usa el botón 🖼 Imagen.`, "error");
+    return;
+  }
+  state.attachments.push({ kind: "file", name: file.name, size: file.size, text });
+}
+
+function loadImageElement(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("no es una imagen válida"));
+    };
+    img.src = url;
+  });
+}
+
+async function compressImage(file) {
+  const img = await loadImageElement(file);
+  const sourceW = img.naturalWidth || img.width;
+  const sourceH = img.naturalHeight || img.height;
+  if (!sourceW || !sourceH) throw new Error("imagen vacía");
+  const attempts = [
+    { side: IMAGE_MAX_SIDE, quality: 0.82 },
+    { side: 1200, quality: 0.75 },
+    { side: 900, quality: 0.7 },
+  ];
+  let last = null;
+  for (const attempt of attempts) {
+    const scale = Math.min(1, attempt.side / Math.max(sourceW, sourceH));
+    const width = Math.max(1, Math.round(sourceW * scale));
+    const height = Math.max(1, Math.round(sourceH * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    // Fondo blanco para que los PNG con transparencia no salgan en negro.
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+    const dataUrl = canvas.toDataURL("image/jpeg", attempt.quality);
+    last = { dataUrl, width, height };
+    if (dataUrl.length <= IMAGE_MAX_CHARS) break;
+  }
+  return last;
+}
+
+async function addImageAttachment(file) {
+  const counts = attachmentCounts();
+  if (counts.images >= ATTACH_MAX_IMAGES) {
+    toast(`Puedes adjuntar como máximo ${ATTACH_MAX_IMAGES} imágenes por mensaje.`, "error");
+    return;
+  }
+  let compressed = null;
+  try {
+    compressed = await compressImage(file);
+  } catch {
+    toast(`${file.name}: no se pudo leer como imagen.`, "error");
+    return;
+  }
+  if (!compressed || !compressed.dataUrl) {
+    toast(`${file.name}: no se pudo preparar la imagen.`, "error");
+    return;
+  }
+  if (compressed.dataUrl.length > IMAGE_MAX_CHARS) {
+    toast(`${file.name}: la imagen sigue siendo demasiado grande. Prueba con una más pequeña.`, "error");
+    return;
+  }
+  if (counts.imageChars + compressed.dataUrl.length > IMAGE_TOTAL_CHARS) {
+    toast(`Las imágenes superan el máximo total por mensaje.`, "error");
+    return;
+  }
+  state.attachments.push({
+    kind: "image",
+    name: file.name,
+    size: Math.round(compressed.dataUrl.length * 0.75),
+    dataUrl: compressed.dataUrl,
+    width: compressed.width,
+    height: compressed.height,
+    mime: "image/jpeg",
+  });
+}
+
+// `kind` fuerza el tipo según el botón pulsado; si no, se deduce del archivo.
+async function addAttachments(files, kind = null) {
+  for (const file of Array.from(files || [])) {
+    const isImage = kind === "image" || (kind !== "file" && String(file.type || "").startsWith("image/"));
+    if (isImage) await addImageAttachment(file);
+    else await addFileAttachment(file);
   }
   renderAttachments();
 }
@@ -2836,18 +3017,33 @@ function clearAttachments() {
 }
 
 // Texto que recibe el modelo: el mensaje y detrás cada archivo en un bloque de código.
-function attachmentPrompt(text) {
-  const blocks = (state.attachments || []).map((file) => {
-    const ext = (file.name.split(".").pop() || "txt").toLowerCase().replace(/[^a-z0-9]/g, "");
-    return `📎 ${file.name}\n\`\`\`${ext}\n${file.text}\n\`\`\``;
-  });
+function attachmentPrompt(text, list = state.attachments) {
+  const blocks = (list || [])
+    .filter((file) => file.kind !== "image")
+    .map((file) => {
+      const ext = (file.name.split(".").pop() || "txt").toLowerCase().replace(/[^a-z0-9]/g, "");
+      return `📎 ${file.name}\n\`\`\`${ext}\n${file.text}\n\`\`\``;
+    });
   return [text, ...blocks].filter(Boolean).join("\n\n");
 }
 
-// Lo que se ve en la burbuja del chat (sin volcar el archivo entero).
-function attachmentSummary(text) {
-  const names = (state.attachments || []).map((file) => file.name).join(", ");
-  return [text, `📎 ${names}`].filter(Boolean).join("\n\n");
+// Contenido enviado al servidor: texto plano o piezas multimodales si hay imágenes.
+function attachmentContent(text, list = state.attachments) {
+  const files = attachmentPrompt(text, list);
+  const images = (list || []).filter((file) => file.kind === "image" && file.dataUrl);
+  if (!images.length) return files;
+  return [
+    { type: "text", text: files || "Describe la imagen." },
+    ...images.map((file) => ({ type: "image_url", image_url: { url: file.dataUrl } })),
+  ];
+}
+
+// Lo que se ve en la burbuja del chat (sin volcar el archivo ni la imagen).
+function attachmentSummary(text, list = state.attachments) {
+  const count = (list || []).length;
+  if (text) return text;
+  if (count === 1) return "1 archivo adjunto";
+  return `${count} archivos adjuntos`;
 }
 
 async function sendChat(retryCtx = null) {
@@ -2859,9 +3055,14 @@ async function sendChat(retryCtx = null) {
   if (!model) { toast("Elige un modelo primero.", "error"); return; }
   if (!text && !pending.length) return;
   if (!isRetry) {
-    const content = pending.length ? attachmentPrompt(text) : text;
+    const images = pending.filter((item) => item.kind === "image");
+    if (images.length && !modelSeesImages(model)) {
+      toast(`${model.name} no admite imágenes. Elige un modelo de la pestaña Visión.`, "error");
+      return;
+    }
+    const content = pending.length ? attachmentContent(text, pending) : text;
     state.messages.push({ role: "user", content });
-    addMessage("user", pending.length ? attachmentSummary(text) : text);
+    addMessage("user", pending.length ? attachmentSummary(text, pending) : text, pending);
     $("prompt").value = "";
     $("prompt").style.height = "auto";
     clearAttachments();
@@ -3102,8 +3303,8 @@ function openProjects() {
       </div>
       ${isAdmin ? `
       <div class="github-new">
-        <label class="check"><input type="checkbox" id="new-project-github" checked> Crear también el repositorio en GitHub</label>
-        <label class="check"><input type="checkbox" id="new-project-private" checked> Repositorio privado</label>
+        <label class="check"><input type="checkbox" id="new-project-github"> Crear también el repositorio en GitHub</label>
+        <label class="check"><input type="checkbox" id="new-project-private"> Repositorio privado</label>
         <p class="hint" id="github-hint">Comprobando la cuenta de GitHub…</p>
       </div>` : ""}
       <div class="modal-row">
@@ -3130,8 +3331,8 @@ function openProjects() {
     const name = $("new-project").value.trim();
     if (!name) return;
     const btn = $("btn-create-project");
-    const wantsRepo = isAdmin && $("new-project-github")?.checked !== false;
-    const isPrivate = $("new-project-private")?.checked !== false;
+    const wantsRepo = isAdmin && $("new-project-github")?.checked === true;
+    const isPrivate = wantsRepo && $("new-project-private")?.checked === true;
     btn.disabled = true;
     btn.textContent = "Creando…";
     try {
@@ -3157,6 +3358,17 @@ function openProjects() {
     }
   });
   if (isAdmin) {
+    const gh = $("new-project-github");
+    const priv = $("new-project-private");
+    // Por defecto no se crea repositorio; "privado" solo se puede marcar si hay repo.
+    const syncPrivate = () => {
+      if (!priv) return;
+      const enabled = Boolean(gh && gh.checked);
+      priv.disabled = !enabled;
+      if (!enabled) priv.checked = false;
+    };
+    gh?.addEventListener("change", syncPrivate);
+    syncPrivate();
     api("/api/github/status").then((status) => {
       const hint = $("github-hint");
       if (!hint) return;

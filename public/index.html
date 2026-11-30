@@ -132,9 +132,14 @@
         <div id="composer" class="composer">
           <div id="attachments" class="attachments" hidden></div>
           <textarea id="prompt" rows="2" placeholder="Escribe tu mensaje… (Enter para enviar, Shift+Enter para salto de línea)"></textarea>
-          <div class="composer-row">
-            <button id="btn-attach" class="btn ghost attach-btn" type="button" title="Adjuntar archivos de texto (Ctrl+U)" aria-label="Adjuntar archivos">📎</button>
+          <div class="composer-attach-row">
+            <button id="btn-attach" class="btn ghost attach-btn" type="button" title="Adjuntar archivos de texto o código (Ctrl+U)">📎 Archivo</button>
+            <button id="btn-attach-image" class="btn ghost attach-btn" type="button" title="Adjuntar imágenes (solo modelos con visión)">🖼 Imagen</button>
+            <span class="attach-hint" id="attach-hint">Texto, código o imágenes · no hace falta abrir un proyecto</span>
             <input id="file-input" type="file" multiple hidden>
+            <input id="image-input" type="file" accept="image/*" multiple hidden>
+          </div>
+          <div class="composer-row">
             <label class="check" id="tools-label" title="El modelo podrá leer y escribir en tu proyecto">
               <input type="checkbox" id="use-tools">
               <span>Acceso a archivos del proyecto</span>

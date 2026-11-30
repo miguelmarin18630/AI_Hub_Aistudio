@@ -95,7 +95,7 @@ export function turnCount(history: ChatMessage[]): number {
   return history.filter((item) => item.role === "user").length;
 }
 
-function normalized(history: ChatMessage[]): ChatMessage[] {
+export function normalized(history: ChatMessage[]): ChatMessage[] {
   const clean: ChatMessage[] = [];
   for (const item of history || []) {
     if (!item || typeof item !== "object") continue;
@@ -103,6 +103,37 @@ function normalized(history: ChatMessage[]): ChatMessage[] {
     clean.push({ ...item });
   }
   return clean;
+}
+
+/**
+ * Ollama (API nativa) no entiende el formato OpenAI `image_url`: espera
+ * `images: [base64, ...]` junto al texto. Convertimos las piezas multimodales.
+ */
+export function toOllamaMessages(messages: ChatMessage[]): ChatMessage[] {
+  return (messages || []).map((msg) => {
+    if (!Array.isArray(msg.content)) return msg;
+    const texts: string[] = [];
+    const images: string[] = [];
+    for (const part of msg.content) {
+      if (!part || typeof part !== "object") continue;
+      const type = String((part as Record<string, unknown>).type || "");
+      if (type === "text") {
+        const text = String((part as Record<string, unknown>).text || "");
+        if (text) texts.push(text);
+        continue;
+      }
+      if (type === "image_url") {
+        const url = String(
+          (((part as Record<string, unknown>).image_url || {}) as Record<string, unknown>).url || ""
+        );
+        const match = url.match(/^data:image\/[a-z0-9.+-]+;base64,(.+)$/i);
+        if (match) images.push(match[1].replace(/\s+/g, ""));
+      }
+    }
+    const out: ChatMessage = { ...msg, content: texts.join("\n") };
+    if (images.length) out.images = images;
+    return out;
+  });
 }
 
 function truncateLastUser(messages: ChatMessage[], budget: number): boolean {
