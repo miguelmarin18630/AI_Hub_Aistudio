@@ -385,10 +385,11 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
   for (const item of raw) {
     const rawId = String(item.id || item.name || "").trim();
     const modelId = rawId.startsWith("models/") ? rawId.slice("models/".length) : rawId;
-    if (!modelId || seenIds.has(modelId)) continue;
+    const uniqueKey = `${pid}:${modelId}`;
+    if (!modelId || seenIds.has(uniqueKey)) continue;
     const category = classify(modelId);
     if (!category) continue;
-    seenIds.add(modelId);
+    seenIds.add(uniqueKey);
     const vision = isVision(modelId) && category === "code";
     const tags = category === "code" ? ["herramientas"] : ["imagen"];
     if (vision) tags.push("visión");
