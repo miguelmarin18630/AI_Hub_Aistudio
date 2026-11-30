@@ -342,6 +342,7 @@ sudo systemctl start ai-hub-web
 | Error 502/530 | `systemctl status ai-hub-web`, `curl localhost:3000` |
 | Pantalla negra | `node --check public/app.js`, consola del navegador |
 | "No se puede conectar con Ollama" | `systemctl status ollama`, `ollama list` |
+| El chat no responde nunca (sin error) | `journalctl -u ollama -n 40`: si no hay `POST /api/chat`, revisar que el servidor no aborte con `req.on("close")` (debe usarse `res.on("close")`); ver commit `eaf5820` |
 | Tras reiniciar la VM | `systemctl is-active ai-hub-web cloudflared ollama` |
 | Disco lleno | `df -h /`, `ollama rm <modelo>` |
 
