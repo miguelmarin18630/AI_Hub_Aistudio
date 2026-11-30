@@ -194,6 +194,22 @@ node --check public/app.js     # debe salir sin errores
 - Primer acceso: se crea el **código maestro de administrador** (mín. 6 caracteres).
 - Desde 🔑 **Accesos** se generan códigos de invitación para otras personas.
 
+### Proveedores configurados en el servidor
+
+Las claves se copiaron desde el PC (`%APPDATA%\AIHub\config.json`) al fichero del servidor
+`/var/lib/ai-hub/web/users/miguel/config.json` y se verificaron contra la API real:
+
+| Proveedor | Prueba `/models` | Modelos |
+|---|---|---|
+| OpenAI | ✅ 200 | 103 |
+| Google Gemini | ✅ 200 | 65 |
+| Groq | ✅ 200 | 11 |
+| DeepSeek | ✅ 200 | 2 |
+| OpenRouter | ✅ 200 | catálogo completo |
+| Ollama (Local) | ✅ 200 | 6 instalados |
+
+> Copias de seguridad del fichero antes de cada cambio: `config.json.bak` y `config.json.bak2`.
+
 ### ¿Hay que arrancar algo en el PC?
 
 **No.** Ni servidor, ni túnel, ni Ollama. Todo vive en Oracle y arranca solo al reiniciar
