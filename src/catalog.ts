@@ -23,12 +23,9 @@ export const ONLY_FREE_OPENROUTER = process.env.OPENROUTER_ONLY_FREE !== "0";
 
 /** ¿Hay que ocultar este modelo del catálogo? Solo afecta al texto de pago de OpenRouter. */
 export function isHiddenModel(model: ModelData): boolean {
-  return (
-    ONLY_FREE_OPENROUTER &&
-    model.provider === "openrouter" &&
-    model.category === "code" &&
-    !model.free
-  );
+  const pid = String(model.provider || "").toLowerCase();
+  const isOr = pid === "openrouter" || pid.startsWith("custom_openrouter");
+  return ONLY_FREE_OPENROUTER && isOr && model.category === "code" && !model.free;
 }
 
 export const MODEL_GROUPS: ModelGroupInfo[] = [

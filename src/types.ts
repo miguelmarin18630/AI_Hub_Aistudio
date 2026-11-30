@@ -1,4 +1,4 @@
-export const APP_VERSION = "1.14.0";
+export const APP_VERSION = "1.14.1";
 
 export type ModelGroup = "code" | "reasoning" | "vision" | "chat" | "image" | "video";
 
@@ -28,6 +28,7 @@ export interface CustomProviderRecord {
   color: string;
   categories: string[];
   all_free?: boolean;
+  only_free?: boolean;
 }
 
 export interface ProviderPreset {

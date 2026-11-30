@@ -5,8 +5,8 @@ const APP_SHELL = [
   "/pwa-192x192.png",
   "/pwa-512x512.png",
   "/apple-touch-icon.png",
-  "/static/styles.css?v=17",
-  "/static/app.js?v=19",
+  "/static/styles.css?v=18",
+  "/static/app.js?v=20",
   "/static/marin-mark-128.png",
   "/static/marin-logo.png",
 ];

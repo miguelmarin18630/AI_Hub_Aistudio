@@ -1209,10 +1209,18 @@ function bindEvents() {
     if (delBtn) {
       const row = delBtn.closest(".model-row");
       const model = state.models.find((item) => item.uid === row.dataset.uid && item.provider === row.dataset.provider);
-      if (model && confirm(`¿Eliminar ${model.name} de tu equipo? Se liberarán ~${fmtGb(modelSizeGB(model))}.`)) {
-        api("/api/ollama/delete", { method: "POST", body: { model: model.uid } })
-          .then(() => { toast(`${model.name} eliminado.`, "ok"); refreshCatalog(true); })
-          .catch((e) => toast(e.message, "error"));
+      if (model) {
+        confirmModal(
+          "Eliminar modelo local",
+          `¿Eliminar ${model.name} del servidor? Se liberarán ~${fmtGb(modelSizeGB(model))}.`,
+          "Eliminar",
+          true
+        ).then((ok) => {
+          if (!ok) return;
+          api("/api/ollama/delete", { method: "POST", body: { model: model.uid } })
+            .then(() => { toast(`${model.name} eliminado.`, "ok"); refreshCatalog(true); })
+            .catch((e) => toast(e.message, "error"));
+        });
       }
       return;
     }
@@ -1513,6 +1521,8 @@ async function checkOllamaStatus() {
   if (!dot) return;
   dot.className = "ollama-status checking";
   dot.title = "Comprobando Ollama…";
+  dot.style.cursor = "default";
+  dot.onclick = null;
   try {
     const data = await api("/api/ollama/status");
     if (data.running) {
@@ -1520,15 +1530,20 @@ async function checkOllamaStatus() {
       dot.title = `Ollama ${data.version} activo${data.loaded.length ? ` · ${data.loaded.join(", ")}` : ""}`;
     } else {
       dot.className = "ollama-status down";
-      dot.title = "Ollama no está corriendo. Haz clic para arrancarlo.";
-      dot.style.cursor = "pointer";
-      dot.onclick = async () => {
-        try {
-          await api("/api/ollama/start", { method: "POST" });
-          toast("Arrancando Ollama…", "ok");
-          setTimeout(checkOllamaStatus, 5000);
-        } catch (e) { toast(e.message, "error"); }
-      };
+      const isAdmin = state.user && state.user.role === "admin";
+      dot.title = isAdmin
+        ? "Ollama no está corriendo. Haz clic para arrancarlo."
+        : "Ollama no está corriendo en el servidor.";
+      if (isAdmin) {
+        dot.style.cursor = "pointer";
+        dot.onclick = async () => {
+          try {
+            await api("/api/ollama/start", { method: "POST" });
+            toast("Arrancando Ollama…", "ok");
+            setTimeout(checkOllamaStatus, 5000);
+          } catch (e) { toast(e.message, "error"); }
+        };
+      }
     }
   } catch {
     dot.className = "ollama-status down";
@@ -1556,6 +1571,7 @@ function firstFitModel(models) {
 }
 
 async function loadCatalog() {
+  const data = await api("/api/catalog");
   setVersion(data.version);
   state.baseProviders = data.base_providers || data.providers || [];
   state.presets = data.presets || (data.settings && data.settings.presets) || [];
@@ -1577,7 +1593,7 @@ async function loadCatalog() {
   if (state.providers.length > 0 && !state.models.length) {
     await refreshCatalog(false);
   }
-if (!state.selected && state.models.length) {
+  if (!state.selected && state.models.length) {
     const fitModel = firstFitModel(state.models);
     if (fitModel) selectModel(fitModel, false);
     else {
@@ -1615,7 +1631,8 @@ async function refreshCatalog(showOverlay, onlyProviders = null) {
           state.vault.models_by_provider[pid] = grouped[pid] || [];
         }
       }
-      await saveUserVault();
+      await saveUserVault(true);
+      await pushVaultToServerNow();
     }
     syncStateFromVault();
     renderProviders();
@@ -1968,7 +1985,9 @@ function buildModelRow(model) {
     badges.push(`<span class="model-badge download" title="Requiere descarga antes de usar">⬇ Descargar</span>`);
   } else if (installedLocal) {
     badges.push(`<span class="model-badge installed" title="Instalado en local">✓ Local</span>`);
-    badges.push(`<button type="button" class="model-del-btn" data-del-model title="Eliminar este modelo de tu equipo">🗑</button>`);
+    if (state.user && state.user.role === "admin") {
+      badges.push(`<button type="button" class="model-del-btn" data-del-model title="Eliminar este modelo del servidor">🗑</button>`);
+    }
   }
   if (fit && fit.fit === "ok") {
     badges.push(`<span class="model-badge fit-ok" title="Cabe en tu equipo">✓ Cabe</span>`);
@@ -2388,7 +2407,7 @@ async function toggleFavorite() {
 function renderCenterMode() {
   const model = state.selected;
   const isGenerator = model && (model.category === "image" || model.category === "video");
-  // Mantener el row de adjuntos visible para chat sin proyecto
+  $("composer").hidden = !!isGenerator;
   $("generator").hidden = !isGenerator;
   if (!isGenerator) return;
   const isVideo = model.category === "video";
@@ -3292,13 +3311,13 @@ function openProjects() {
   openModal(`
     <div class="modal-head"><h2>Proyectos</h2><button class="icon-btn" data-close>Cerrar ✕</button></div>
     <section>
-      <p class="hint">Si tu cuenta está vinculada a la app de escritorio, aquí aparecen las mismas carpetas y la misma carpeta abierta.</p>
+      <p class="hint">Tus proyectos se guardan en la carpeta de proyectos del servidor. Selecciona uno existente, crea uno nuevo o, si eres administrador, explora cualquier otra carpeta del servidor.</p>
       <div class="table-wrap">
         <table class="user-table"><thead><tr><th>Proyecto</th><th>Tipo</th><th>Elementos</th><th></th></tr></thead>
         <tbody>${rows || '<tr><td colspan="4">Todavía no hay proyectos.</td></tr>'}</tbody></table>
       </div>
       <div class="modal-row">
-        <input id="new-project" type="text" placeholder="Nombre del proyecto nuevo">
+        <input id="new-project" type="text" placeholder="Nombre del proyecto nuevo" autocomplete="off">
         <button id="btn-create-project" class="btn primary" style="flex:0 0 auto">Crear</button>
       </div>
       ${isAdmin ? `
@@ -3307,11 +3326,12 @@ function openProjects() {
         <label class="check"><input type="checkbox" id="new-project-private"> Repositorio privado</label>
         <p class="hint" id="github-hint">Comprobando la cuenta de GitHub…</p>
       </div>` : ""}
+      ${canOpen ? `
       <div class="modal-row">
-        <input id="open-path" type="text" placeholder="Abrir otra carpeta (ruta completa, p. ej. C:\\Proyectos\\Mi carpeta)">
+        <input id="open-path" type="text" placeholder="Ruta de carpeta en el servidor (p. ej. C:\\Proyectos\\Mi carpeta o /home/usuario)" autocomplete="off">
         <button id="btn-open-path" class="btn ghost" style="flex:0 0 auto">Abrir</button>
-        <button id="btn-browse-folder" class="btn ghost" style="flex:0 0 auto">Explorar</button>
-      </div>
+        ${isAdmin ? '<button id="btn-browse-folder" class="btn ghost" style="flex:0 0 auto">📁 Explorar</button>' : ""}
+      </div>` : ""}
       <div class="modal-actions">
         <button class="btn ghost" id="btn-no-project">Sin proyecto</button>
       </div>
@@ -3360,7 +3380,6 @@ function openProjects() {
   if (isAdmin) {
     const gh = $("new-project-github");
     const priv = $("new-project-private");
-    // Por defecto no se crea repositorio; "privado" solo se puede marcar si hay repo.
     const syncPrivate = () => {
       if (!priv) return;
       const enabled = Boolean(gh && gh.checked);
@@ -3382,11 +3401,11 @@ function openProjects() {
     });
   }
   if (canOpen) {
-    $("btn-open-path").addEventListener("click", async () => {
-      const path = $("open-path").value.trim();
-      if (!path) return;
+    $("btn-open-path")?.addEventListener("click", async () => {
+      const targetPath = $("open-path").value.trim();
+      if (!targetPath) return;
       try {
-        const data = await api("/api/project/select", { method: "POST", body: { path } });
+        const data = await api("/api/project/select", { method: "POST", body: { path: targetPath } });
         applyProjects(data.projects);
         state.filePath = "";
         localStorage.setItem("aihub.project", state.project);
@@ -3396,13 +3415,82 @@ function openProjects() {
       } catch (exc) { toast(exc.message, "error"); }
     });
     $("btn-browse-folder")?.addEventListener("click", async () => {
-      try {
-        const data = await api("/api/project/browse", { method: "POST" });
-        if (data.path) {
-          $("open-path").value = data.path;
-        }
-      } catch (exc) { toast(exc.message, "error"); }
+      const start = $("open-path")?.value.trim() || "";
+      await openFolderBrowser(start);
     });
+  }
+}
+
+async function openFolderBrowser(startPath = "") {
+  let currentData = null;
+  const loadDir = async (dirPath = "") => {
+    const q = dirPath ? `?path=${encodeURIComponent(dirPath)}` : "";
+    currentData = await api(`/api/project/dirs${q}`);
+    renderBrowser();
+  };
+  const renderBrowser = () => {
+    const d = currentData;
+    const rootsHtml = (d.roots || []).map((r) =>
+      `<button type="button" class="btn ghost mini" data-jump-dir="${esc(r.path)}">${esc(r.label)}</button>`
+    ).join("");
+    const rowsHtml = (d.dirs || []).map((item) => `
+      <button type="button" class="folder-row" data-open-dir="${esc(item.path)}">
+        <span>📁 ${esc(item.name)}</span>
+        <span class="usage-dim">Abrir ›</span>
+      </button>`).join("");
+    openModal(`
+      <div class="modal-head">
+        <h2>Explorar carpetas del servidor</h2>
+        <button class="icon-btn" data-close>Cerrar ✕</button>
+      </div>
+      <section>
+        <div class="folder-roots">${rootsHtml}</div>
+        <div class="folder-current-bar">
+          ${d.parent ? `<button type="button" class="btn ghost mini" id="btn-folder-up">⬆ Subir</button>` : ""}
+          <code class="folder-current-path" title="${esc(d.current)}">${esc(d.current)}</code>
+        </div>
+        <div class="folder-list">
+          ${rowsHtml || '<p class="hint" style="padding:10px">No hay subcarpetas dentro de esta ruta.</p>'}
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" id="btn-folder-back">Volver</button>
+          <button type="button" class="btn primary" id="btn-folder-choose">Usar esta carpeta</button>
+        </div>
+      </section>`);
+    const root = $("modal-root");
+    root.querySelector("[data-close]")?.addEventListener("click", closeModal);
+    root.querySelector("#btn-folder-back")?.addEventListener("click", () => openProjects());
+    root.querySelector("#btn-folder-up")?.addEventListener("click", () => {
+      if (d.parent) loadDir(d.parent).catch((exc) => toast(exc.message, "error"));
+    });
+    root.querySelectorAll("[data-jump-dir]").forEach((btn) => {
+      btn.addEventListener("click", () => loadDir(btn.dataset.jumpDir).catch((exc) => toast(exc.message, "error")));
+    });
+    root.querySelectorAll("[data-open-dir]").forEach((btn) => {
+      btn.addEventListener("click", () => loadDir(btn.dataset.openDir).catch((exc) => toast(exc.message, "error")));
+    });
+    root.querySelector("#btn-folder-choose")?.addEventListener("click", async () => {
+      try {
+        const data = await api("/api/project/select", { method: "POST", body: { path: d.current } });
+        applyProjects(data.projects);
+        state.filePath = "";
+        localStorage.setItem("aihub.project", state.project);
+        await loadFiles();
+        toast(`Carpeta abierta: ${data.name}`, "ok");
+        closeModal();
+      } catch (exc) {
+        toast(exc.message, "error");
+      }
+    });
+  };
+  try {
+    await loadDir(startPath);
+  } catch {
+    try {
+      await loadDir("");
+    } catch (exc) {
+      toast(exc.message, "error");
+    }
   }
 }
 
@@ -3662,16 +3750,16 @@ async function openSettings(tab = "main") {
         <select id="preset" class="select">
           ${presets.map((item) => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join("")}
         </select>
-        <input id="custom-name" type="text" placeholder="Nombre">
-        <input id="custom-base" type="text" placeholder="URL base (p. ej. https://openrouter.ai/api/v1)">
-        <input id="custom-key" type="password" placeholder="Clave (vacío si es local)" autocomplete="off">
+        <input id="custom-name" name="aihub_provider_name" type="text" placeholder="Nombre" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
+        <input id="custom-base" name="aihub_provider_endpoint" type="text" placeholder="URL base (p. ej. https://openrouter.ai/api/v1)" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
+        <input id="custom-key" name="aihub_provider_token" type="password" placeholder="Clave API (vacío si es local)" autocomplete="new-password" readonly data-lpignore="true" data-1p-ignore="true">
       </div>
       <p id="preset-help" class="hint"></p>
-      <div class="modal-row">
-        <label class="check"><input type="checkbox" id="cat-code" checked> Programación</label>
+      <div class="provider-checks-row">
+        <label class="check"><input type="checkbox" id="only-free" checked> Solo los modelos que sean gratuitos</label>
+        <label class="check"><input type="checkbox" id="cat-code"> Programación</label>
         <label class="check"><input type="checkbox" id="cat-media"> Imagen y vídeo</label>
-        <label class="check"><input type="checkbox" id="all-free"> Todos los modelos son gratuitos</label>
-        <button id="btn-add-provider" class="btn primary" style="flex:0 0 auto">Añadir y leer modelos</button>
+        <button id="btn-add-provider" class="btn primary">Añadir y leer modelos</button>
       </div>
     </section>
     <section>
@@ -3783,11 +3871,19 @@ async function openSettings(tab = "main") {
   if (tab === "account") $("pw-current")?.focus();
 
   const root = $("modal-root");
+  const keyInput = $("custom-key");
+  if (keyInput) {
+    keyInput.value = "";
+    const unlockKey = () => keyInput.removeAttribute("readonly");
+    keyInput.addEventListener("focus", unlockKey, { once: true });
+    keyInput.addEventListener("pointerdown", unlockKey, { once: true });
+  }
   const syncPreset = () => {
     const presetObj = presets.find((p) => p.id === $("preset").value);
     if (!presetObj) return;
     $("custom-name").value = presetObj.id === "custom" ? "" : presetObj.name;
     $("custom-base").value = presetObj.base || "";
+    if ($("custom-key")) $("custom-key").value = "";
     $("preset-help").textContent = presetObj.help || "";
     if ($("cat-media")) $("cat-media").checked = presetObj.id === "openrouter";
   };
@@ -3877,7 +3973,7 @@ async function openSettings(tab = "main") {
       glyph: presetObj.glyph || "◆",
       color: presetObj.color || "#9aa4b2",
       categories,
-      all_free: $("all-free").checked,
+      only_free: Boolean($("only-free")?.checked),
     };
     state.vault.custom_providers.push(record);
     await saveUserVault();
@@ -4131,16 +4227,24 @@ async function openEditProvider(id) {
     <div class="modal-head"><h2>Editar proveedor</h2><button class="icon-btn" data-close>Cerrar ✕</button></div>
     <section>
       <div class="modal-row">
-        <input id="edit-name" type="text" value="${esc(provider.name)}" placeholder="Nombre">
-        <input id="edit-base" type="text" value="${esc(provider.base)}" placeholder="URL base">
-        <input id="edit-key" type="password" placeholder="Nueva clave (vacío = no cambiar)" autocomplete="off">
+        <input id="edit-name" name="aihub_edit_provider_name" type="text" value="${esc(provider.name)}" placeholder="Nombre" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
+        <input id="edit-base" name="aihub_edit_provider_endpoint" type="text" value="${esc(provider.base)}" placeholder="URL base" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
+        <input id="edit-key" name="aihub_edit_provider_token" type="password" placeholder="Nueva clave (vacío = no cambiar)" autocomplete="new-password" readonly data-lpignore="true" data-1p-ignore="true">
       </div>
-      <div class="modal-row">
+      <div class="provider-checks-row">
+        <label class="check"><input type="checkbox" id="edit-only-free" ${provider.only_free ? "checked" : ""}> Solo los modelos que sean gratuitos</label>
         <label class="check"><input type="checkbox" id="edit-cat-code" ${(provider.categories || []).includes("code") ? "checked" : ""}> Programación</label>
         <label class="check"><input type="checkbox" id="edit-cat-media" ${(provider.categories || []).includes("media") ? "checked" : ""}> Imagen y vídeo</label>
-        <button id="btn-save-provider" class="btn primary" style="flex:0 0 auto">Guardar y leer modelos</button>
+        <button id="btn-save-provider" class="btn primary">Guardar y leer modelos</button>
       </div>
     </section>`);
+  const editKey = document.querySelector("#edit-key");
+  if (editKey) {
+    editKey.value = "";
+    const unlockEditKey = () => editKey.removeAttribute("readonly");
+    editKey.addEventListener("focus", unlockEditKey, { once: true });
+    editKey.addEventListener("pointerdown", unlockEditKey, { once: true });
+  }
   document.querySelector("#modal-root [data-close]").addEventListener("click", closeModal);
   document.querySelector("#btn-save-provider").addEventListener("click", async () => {
     const name = document.querySelector("#edit-name").value.trim();
@@ -4158,6 +4262,7 @@ async function openEditProvider(id) {
       document.querySelector("#edit-cat-media").checked ? "media" : "",
     ].filter(Boolean);
     provider.categories = cats.length ? cats : ["code"];
+    provider.only_free = Boolean(document.querySelector("#edit-only-free")?.checked);
     await saveUserVault();
     syncStateFromVault();
     closeModal();
@@ -4169,6 +4274,11 @@ async function openEditProvider(id) {
 /* ------------------------------------------------------------------ sesión */
 
 async function logout() {
+  if (state.vaultSyncTimer) {
+    clearTimeout(state.vaultSyncTimer);
+    state.vaultSyncTimer = null;
+    try { await pushVaultToServerNow(); } catch {}
+  }
   try { await api("/api/logout", { method: "POST", body: {} }); } catch {}
   localStorage.removeItem("aihub.model");
   localStorage.removeItem("aihub.conversation");

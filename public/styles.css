@@ -763,6 +763,66 @@ label > input, label > select { margin-top: 4px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .hint { color: var(--muted); font-size: 11px; margin: 4px 0 0; }
 .github-new { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.provider-checks-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 10px;
+}
+.provider-checks-row .check { flex: 0 0 auto; white-space: nowrap; }
+.provider-checks-row .btn { flex: 0 0 auto; margin-left: auto; }
+
+.folder-roots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.folder-current-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--input);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+.folder-current-path {
+  font-size: 12px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px;
+  background: var(--input);
+}
+.folder-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.folder-row:hover { background: var(--panel-2); }
 
 .user-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .user-table th, .user-table td { text-align: left; padding: 6px; border-bottom: 1px solid var(--border); }

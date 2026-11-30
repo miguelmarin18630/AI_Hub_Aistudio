@@ -1,4 +1,6 @@
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import cookieParser from "cookie-parser";
@@ -109,6 +111,8 @@ function normalizeClientProviders(raw: unknown): CustomProviderRecord[] {
       glyph: String(rec.glyph || "◆"),
       color: String(rec.color || "#9aa4b2"),
       categories,
+      all_free: Boolean(rec.all_free),
+      only_free: Boolean(rec.only_free),
     });
   }
   return out;
@@ -623,12 +627,11 @@ app.get("/api/hardware", (req: AuthedRequest, res) => {
 // Estado de Ollama: si está corriendo y qué modelos tiene cargados
 app.get("/api/ollama/status", (req: AuthedRequest, res) => {
   if (!requireUser(req, res)) return;
-  const origin = "http://127.0.0.1:11434";
+  const origin = api.normalizeOllamaOrigin(process.env.OLLAMA_URL || api.OLLAMA);
   fetch(`${origin}/api/version`, { signal: AbortSignal.timeout(3_000) })
     .then(async (r) => {
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const data = await r.json();
-      // Obtener modelos cargados
       let loaded: string[] = [];
       try {
         const ps = await fetch(`${origin}/api/ps`, { signal: AbortSignal.timeout(3_000) });
@@ -644,12 +647,14 @@ app.get("/api/ollama/status", (req: AuthedRequest, res) => {
     });
 });
 
-// Eliminar un modelo de Ollama
+// Eliminar un modelo local de Ollama (solo administrador)
 app.post("/api/ollama/delete", (req: AuthedRequest, res) => {
-  if (!requireUser(req, res)) return;
+  if (!requireAdmin(req, res)) return;
   const model = String(req.body?.model || "").trim();
-  if (!model) { res.status(400).json({ error: "Falta el nombre del modelo." }); return; }
-  const { execFileSync } = require("node:child_process");
+  if (!model || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,120}$/.test(model)) {
+    res.status(400).json({ error: "Nombre de modelo no válido." });
+    return;
+  }
   try {
     execFileSync("ollama", ["rm", model], { timeout: 60_000, encoding: "utf8", windowsHide: true });
     res.json({ ok: true, message: `${model} eliminado.` });
@@ -658,19 +663,29 @@ app.post("/api/ollama/delete", (req: AuthedRequest, res) => {
   }
 });
 
+// Arrancar Ollama en el servidor (solo administrador, multiplataforma)
 app.post("/api/ollama/start", (req: AuthedRequest, res) => {
-  if (!requireUser(req, res)) return;
-  const { spawn } = require("node:child_process");
+  if (!requireAdmin(req, res)) return;
   try {
-    const child = spawn("C:\\Users\\Migue\\AppData\\Local\\Programs\\Ollama\\ollama app.exe", [], {
+    const winApp =
+      process.platform === "win32" && process.env.LOCALAPPDATA
+        ? path.join(process.env.LOCALAPPDATA, "Programs", "Ollama", "ollama app.exe")
+        : "";
+    const useWinGui = Boolean(winApp && fs.existsSync(winApp));
+    const bin = useWinGui ? winApp : "ollama";
+    const args = useWinGui ? [] : ["serve"];
+    const child = spawn(bin, args, {
       detached: true,
       stdio: "ignore",
+      windowsHide: !useWinGui,
+      shell: false,
       env: {
         ...process.env,
-        OLLAMA_VULKAN: "0",
-        OLLAMA_KEEP_ALIVE: "30m",
-        OLLAMA_HOST: "127.0.0.1:11434",
+        OLLAMA_KEEP_ALIVE: process.env.OLLAMA_KEEP_ALIVE || "30m",
       },
+    });
+    child.on("error", () => {
+      // Avoid unhandled error event if binary is unavailable
     });
     child.unref();
     res.json({ ok: true, message: "Ollama arrancando..." });
@@ -996,29 +1011,79 @@ app.post("/api/project/select", (req: AuthedRequest, res) => {
   });
 });
 
-app.post("/api/project/browse", (req: AuthedRequest, res) => {
-  const user = requireUser(req, res);
-  if (!user) return;
+// Explorador de carpetas en el servidor (solo administrador)
+app.get("/api/project/dirs", (req: AuthedRequest, res) => {
+  if (!requireAdmin(req, res)) return;
   const cfg = config.loadConfig();
   const root = projects.projectRoot(cfg);
-  // Open the folder in the system file explorer
-  try {
-    const { exec } = require("node:child_process");
-    if (process.platform === "win32") {
-      exec(`explorer "${root}"`);
-    } else if (process.platform === "darwin") {
-      exec(`open "${root}"`);
-    } else {
-      exec(`xdg-open "${root}"`);
-    }
-  } catch {
-    // ignore errors opening explorer
+  const rawPath = String(req.query.path || "").trim();
+  const current = rawPath ? path.resolve(rawPath) : root;
+
+  if (!fs.existsSync(current) || !fs.statSync(current).isDirectory()) {
+    res.status(400).json({ error: "Esa carpeta no existe en el servidor." });
+    return;
   }
+
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(current, { withFileTypes: true });
+  } catch {
+    res.status(403).json({ error: "Sin permisos para leer esa carpeta." });
+    return;
+  }
+
+  const dirs = entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+    .slice(0, 200)
+    .map((entry) => ({
+      name: entry.name,
+      path: path.join(current, entry.name),
+    }));
+
+  const parentDir = path.dirname(current);
+  const parent = parentDir !== current ? parentDir : null;
+
+  const quickRoots: Array<{ label: string; path: string }> = [
+    { label: "Proyectos", path: root },
+  ];
+  const candidates: Array<[string, string]> = [
+    ["Carpeta de la app", process.cwd()],
+    ["Inicio", os.homedir()],
+  ];
+  if (process.platform === "win32") {
+    candidates.push(["C:\\Proyectos", "C:\\Proyectos"], ["Disco C:", "C:\\"]);
+  } else {
+    candidates.push(["Raíz /", "/"]);
+  }
+  for (const [label, dirPath] of candidates) {
+    try {
+      const resolved = path.resolve(dirPath);
+      if (
+        !quickRoots.some((r) => r.path.toLowerCase() === resolved.toLowerCase()) &&
+        fs.existsSync(resolved) &&
+        fs.statSync(resolved).isDirectory()
+      ) {
+        quickRoots.push({ label, path: resolved });
+      }
+    } catch {
+      // ignore unreachable shortcut
+    }
+  }
+
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ current, parent, roots: quickRoots, dirs });
+});
+
+app.post("/api/project/browse", (req: AuthedRequest, res) => {
+  if (!requireAdmin(req, res)) return;
+  const cfg = config.loadConfig();
+  const root = projects.projectRoot(cfg);
   res.json({ ok: true, path: root, name: path.basename(root) });
 });
 
 app.get("/api/github/status", async (req: AuthedRequest, res, next) => {
-  if (!requireUser(req, res)) return;
+  if (!requireAdmin(req, res)) return;
   try {
     res.setHeader("Cache-Control", "no-store");
     res.json(await github.githubStatus(config.loadConfig()));

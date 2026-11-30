@@ -271,6 +271,7 @@ export async function ollamaShow(model: string, baseUrl?: string | null): Promis
       method: "POST",
       headers: buildHeaders(),
       body: JSON.stringify({ name: model }),
+      signal: AbortSignal.timeout(5_000),
     });
     if (!res.ok) return null;
     return await res.json();
@@ -303,8 +304,10 @@ export async function streamOllamaChat(
       method: "POST",
       headers: buildHeaders(),
       body: JSON.stringify({ model, messages, stream: true }),
+      signal,
     });
   } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
     throw new ApiError(
       "No se puede conectar con Ollama. Abre la app de Ollama o ejecuta 'ollama serve'."
     );

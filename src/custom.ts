@@ -263,6 +263,9 @@ function openaiPrice(modelId: string): [number | null, number | null] {
 
 export function isFreeModel(modelId: string): boolean {
   const text = String(modelId || "").toLowerCase();
+  if (/^(gpt-|o1|o3|o4|chatgpt|claude-|dall-e)/i.test(text) && !text.includes("free")) {
+    return false;
+  }
   return (
     text.includes("free") ||
     text.includes("preview") ||
@@ -274,42 +277,21 @@ export function isFreeModel(modelId: string): boolean {
     text.includes("instruct") ||
     text.includes("-small") ||
     text.includes("v0.1") ||
-    text.includes("flash") ||
-    text.includes("mini") ||
-    text.includes("lite") ||
-    text.includes("nano") ||
-    text.includes("tiny") ||
-    text.includes("8b") ||
-    text.includes("7b") ||
-    text.includes("3b") ||
-    text.includes("1.5b") ||
-    text.includes("4b")
+    text.includes("flash")
   );
 }
 
-// Proveedores conocidos por tener tier gratuito (todos sus modelos son gratuitos
-// dentro de los límites de rate). Si el proveedor está en esta lista, todos
-// sus modelos se marcan como gratuitos automáticamente.
+// Proveedores con tier gratuito real por defecto (dentro de sus límites de uso).
 const FREE_TIER_PROVIDERS = new Set([
   "cerebras",
   "groq",
   "gemini",
-  "huggingface",
-  "siliconflow",
-  "together",
-  "fireworks",
-  "novita",
   "sambanova",
-  "cohere",
-  "dashscope",
-  "hyperbolic",
-  "openrouter",
-  "opencode",
 ]);
 
 export function hasFreeTier(record: CustomProviderRecord): boolean {
   if (record.all_free) return true;
-  const id = String(record.id || "").toLowerCase();
+  const id = String(record.id || "").toLowerCase().replace(/^custom_/, "").replace(/_\d+$/, "");
   const base = String(record.base || "").toLowerCase();
   if (FREE_TIER_PROVIDERS.has(id)) return true;
   for (const p of FREE_TIER_PROVIDERS) {
@@ -361,7 +343,8 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
   }
   const lowBase = base.toLowerCase();
   if (lowBase.includes("openrouter.ai")) {
-    return await catalog.fetchOpenRouterCatalog(record.id, false, false);
+    const orModels = await catalog.fetchOpenRouterCatalog(record.id, false, false);
+    return record.only_free ? orModels.filter((m) => m.free) : orModels;
   }
   if (record.id.toLowerCase().includes("ollama") || lowBase.includes(":11434")) {
     return await catalog.fetchOllamaCatalog(record.id, base);
@@ -393,11 +376,12 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
     const vision = isVision(modelId) && category === "code";
     const tags = category === "code" ? ["herramientas"] : ["imagen"];
     if (vision) tags.push("visión");
-    const isFree = hasFreeTier(record) || isFreeModel(modelId);
     const isOpenAI = base.toLowerCase().includes("api.openai.com");
     const [pIn, pOut] = isOpenAI ? openaiPrice(modelId) : [null, null];
+    const hasOpenAIPaidPrice = isOpenAI && (pIn != null || pOut != null);
+    const isFree = hasOpenAIPaidPrice ? false : (hasFreeTier(record) || isFreeModel(modelId));
     let customPaid: boolean;
-    if (isOpenAI && (pIn != null || pOut != null)) {
+    if (hasOpenAIPaidPrice) {
       tags.push("de pago");
       customPaid = false;
     } else {
@@ -432,6 +416,15 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
 
   if (!models.length) {
     throw new api.ApiError("La API respondió, pero no encontré modelos de chat ni de imagen.");
+  }
+  if (record.only_free) {
+    const freeOnly = models.filter((m) => m.free);
+    if (!freeOnly.length) {
+      throw new api.ApiError(
+        "Este proveedor no tiene modelos gratuitos detectados. Edítalo y desmarca «Solo los modelos que sean gratuitos» si quieres ver los de pago."
+      );
+    }
+    return freeOnly;
   }
   return models;
 }
