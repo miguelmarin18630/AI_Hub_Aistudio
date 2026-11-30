@@ -408,7 +408,9 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
       price: isFree ? 0 : null,
       unit: category === "code" ? "1M tokens" : "imagen",
       context,
-      desc: `Modelo de ${name}. ${isFree ? "Gratis" : "Por consultar en cuenta"}. Revisa tu cuenta para confirmar.`,
+      desc: isFree
+        ? `Modelo gratuito de ${name} (sujeto a los límites de uso de tu plan).`
+        : `Modelo de pago de ${name}. La API no envía la tarifa exacta; consúltala en tu panel de ${name}.`,
       tags,
       extra: {
         modality: vision ? "text+image->text" : "text->text",

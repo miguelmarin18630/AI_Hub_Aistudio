@@ -733,6 +733,7 @@ app.post("/api/ollama/pull", async (req: AuthedRequest, res) => {
         }
         const status = String(item.status || "");
         if (status === "success") sawSuccess = true;
+        const digest = typeof item.digest === "string" ? item.digest : "";
         const total = Number(item.total || 0);
         const completed = Number(item.completed || 0);
         const now = Date.now();
@@ -740,6 +741,7 @@ app.post("/api/ollama/pull", async (req: AuthedRequest, res) => {
           lastEmit = now;
           sendEvent({
             status,
+            digest,
             completed: Number.isFinite(completed) ? completed : 0,
             total: Number.isFinite(total) ? total : 0,
           });

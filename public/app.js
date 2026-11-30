@@ -2229,7 +2229,16 @@ function renderDetail() {
            ${isAdmin ? `<button type="button" id="btn-pull-server" class="btn primary mini">⬇ Descargar en el servidor</button>` : ""}
            <button type="button" id="btn-copy-pull" class="btn ghost mini">📋 Copiar comando</button>
          </div>
-         <div id="pull-progress" class="usage-dim" hidden></div>
+         <div id="pull-progress-wrap" class="pull-progress-wrap" hidden>
+           <div class="pull-progress-head">
+             <span id="pull-status">Preparando descarga…</span>
+             <strong id="pull-pct">0%</strong>
+           </div>
+           <div class="pull-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+             <div id="pull-bar-fill" class="pull-bar-fill" style="width:0%"></div>
+           </div>
+           <div id="pull-bytes" class="usage-dim"></div>
+         </div>
        </div>`
     : "";
   root.innerHTML = `
@@ -2265,17 +2274,49 @@ function formatBytesGB(bytes) {
   return `${(bytes / 1e6).toFixed(0)} MB`;
 }
 
+function translatePullStatus(status) {
+  const s = String(status || "").toLowerCase();
+  if (!s) return "Descargando…";
+  if (s.includes("pulling manifest")) return "Obteniendo manifiesto…";
+  if (s.includes("verifying")) return "Verificando integridad…";
+  if (s.includes("writing manifest")) return "Guardando modelo…";
+  if (s.includes("removing")) return "Limpiando archivos temporales…";
+  if (s === "success") return "Descarga completada";
+  if (s.startsWith("pulling ")) return "Descargando modelo…";
+  return status;
+}
+
 async function pullOllamaModelOnServer(model) {
   const btn = $("btn-pull-server");
-  const progressEl = $("pull-progress");
+  const wrapEl = $("pull-progress-wrap");
+  const statusEl = $("pull-status");
+  const pctEl = $("pull-pct");
+  const fillEl = $("pull-bar-fill");
+  const bytesEl = $("pull-bytes");
+  const trackEl = wrapEl?.querySelector(".pull-bar-track");
   if (!btn || !model || state.pullingModel) return;
+
+  const setBar = (pct, label, bytesText = "", indeterminate = false) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+    if (statusEl) statusEl.textContent = label;
+    if (pctEl) pctEl.textContent = indeterminate ? "…" : `${clamped}%`;
+    if (fillEl) {
+      fillEl.classList.toggle("indeterminate", indeterminate);
+      fillEl.style.width = indeterminate ? "35%" : `${clamped}%`;
+    }
+    if (trackEl) trackEl.setAttribute("aria-valuenow", String(clamped));
+    if (bytesEl) bytesEl.textContent = bytesText;
+  };
+
   state.pullingModel = true;
   btn.disabled = true;
   btn.textContent = "Descargando…";
-  if (progressEl) {
-    progressEl.hidden = false;
-    progressEl.textContent = `Iniciando descarga de ${model.uid} en el servidor…`;
-  }
+  if (wrapEl) wrapEl.hidden = false;
+  setBar(0, `Conectando con Ollama (${model.uid})…`, "", true);
+
+  const layers = new Map();
+  let lastPct = 0;
+
   try {
     const res = await fetch("/api/ollama/pull", {
       method: "POST",
@@ -2308,27 +2349,43 @@ async function pullOllamaModelOnServer(model) {
           finished = true;
           break;
         }
-        if (progressEl) {
-          const total = Number(evt.total || 0);
-          const completed = Number(evt.completed || 0);
-          if (total > 0) {
-            const pct = Math.min(100, Math.round((completed / total) * 100));
-            progressEl.textContent = `${evt.status || "Descargando"}: ${pct}% (${formatBytesGB(completed)} / ${formatBytesGB(total)})`;
-          } else if (evt.status) {
-            progressEl.textContent = evt.status;
+        const total = Number(evt.total || 0);
+        const completed = Number(evt.completed || 0);
+        const label = translatePullStatus(evt.status);
+        if (total > 0) {
+          const key = evt.digest || "_single";
+          layers.set(key, {
+            completed: Math.min(total, Math.max(0, completed)),
+            total,
+          });
+          let sumDone = 0;
+          let sumTotal = 0;
+          for (const entry of layers.values()) {
+            sumDone += entry.completed;
+            sumTotal += entry.total;
+          }
+          const pct = sumTotal > 0 ? Math.min(100, Math.round((sumDone / sumTotal) * 100)) : 0;
+          lastPct = Math.max(lastPct, pct);
+          setBar(lastPct, label, `${formatBytesGB(sumDone)} / ${formatBytesGB(sumTotal)}`, false);
+        } else if (evt.status) {
+          const isPost = /verifying|writing|success/i.test(String(evt.status));
+          if (evt.status === "success") {
+            setBar(100, label, bytesEl?.textContent || "", false);
+          } else {
+            setBar(isPost ? Math.max(lastPct, 99) : lastPct, label, bytesEl?.textContent || "", !isPost && lastPct === 0);
           }
         }
       }
     }
-    if (finished || progressEl) {
-      if (progressEl) progressEl.textContent = "Descarga completada. Actualizando catálogo…";
+    if (finished || wrapEl) {
+      setBar(100, "Descarga completada. Actualizando catálogo…", bytesEl?.textContent || "", false);
       await refreshCatalog(false, [model.provider]);
       await checkOllamaStatus();
       toast(`Modelo ${model.uid} descargado en el servidor.`, "ok");
     }
   } catch (exc) {
     toast(exc.message || "No se pudo descargar el modelo en el servidor.", "error");
-    if (progressEl) progressEl.textContent = exc.message || "Error al descargar.";
+    setBar(lastPct, exc.message || "Error al descargar.", "", false);
   } finally {
     state.pullingModel = false;
     if ($("btn-pull-server")) {
