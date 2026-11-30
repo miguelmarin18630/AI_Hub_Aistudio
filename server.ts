@@ -1545,7 +1545,12 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
   res.flushHeaders?.();
 
   const abortController = new AbortController();
-  req.on("close", () => abortController.abort());
+  // OJO: req "close" se dispara al terminar de leer el cuerpo (Node >= 16), no cuando
+  // el cliente se desconecta. abortar ahí cancela la respuesta al instante. Usamos
+  // res "close" y solo abortamos si la respuesta aún no había terminado.
+  res.on("close", () => {
+    if (!res.writableEnded) abortController.abort();
+  });
 
   const sendEvent = (event: Record<string, unknown>) => {
     if (res.writableEnded) return;
