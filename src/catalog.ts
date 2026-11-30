@@ -13,6 +13,24 @@ import type {
 
 export const CACHE_VERSION = 4;
 
+/**
+ * OpenRouter publica cientos de modelos de pago junto a los gratuitos. Con esto
+ * activado (por defecto) el catálogo solo muestra los gratuitos; los de pago se
+ * descartan al construir la lista y también al servir la caché ya guardada.
+ * Para volver a verlos todos basta con arrancar con OPENROUTER_ONLY_FREE=0.
+ */
+export const ONLY_FREE_OPENROUTER = process.env.OPENROUTER_ONLY_FREE !== "0";
+
+/** ¿Hay que ocultar este modelo del catálogo? Solo afecta al texto de pago de OpenRouter. */
+export function isHiddenModel(model: ModelData): boolean {
+  return (
+    ONLY_FREE_OPENROUTER &&
+    model.provider === "openrouter" &&
+    model.category === "code" &&
+    !model.free
+  );
+}
+
 export const MODEL_GROUPS: ModelGroupInfo[] = [
   { id: "code", label: "Programación", short_label: "Código", icon: "⌘" },
   { id: "reasoning", label: "Razonamiento", short_label: "Razona", icon: "◈" },
@@ -594,6 +612,8 @@ export function buildOpenRouterText(raw: Array<Record<string, unknown>>): ModelD
     const pIn = rawIn == null || rawIn < 0 ? null : Number((rawIn * 1_000_000).toFixed(6));
     const pOut = rawOut == null || rawOut < 0 ? null : Number((rawOut * 1_000_000).toFixed(6));
     const free = (pIn === 0 && pOut === 0 && perRequest <= 0) || uid.endsWith(":free");
+    // Solo gratuitos: los de pago de OpenRouter no llegan ni a la caché.
+    if (ONLY_FREE_OPENROUTER && !free) continue;
     const variable = (rawIn != null && rawIn < 0) || (rawOut != null && rawOut < 0);
     const supported = Array.isArray(item.supported_parameters)
       ? (item.supported_parameters as string[])

@@ -130,6 +130,7 @@ function allModels(cfg: UserConfig): { providers: ProviderInfo[]; models: ModelP
   for (const provider of providers) {
     const { models: cached, ts } = catalog.cachedModels(provider.id);
     for (const model of cached) {
+      if (catalog.isHiddenModel(model)) continue;
       const payload = catalog.modelPayload(model, byId.get(model.provider) || provider);
       payload.cached_at = ts;
       models.push(payload);
