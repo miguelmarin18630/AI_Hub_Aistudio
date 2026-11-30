@@ -17,7 +17,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="icon" href="/static/marin-mark-128.png" type="image/png">
-  <link rel="stylesheet" href="/static/styles.css?v=16">
+  <link rel="stylesheet" href="/static/styles.css?v=17">
 </head>
 <body>
   <div id="app" hidden>
@@ -130,8 +130,11 @@
         <div id="messages" class="messages"></div>
 
         <div id="composer" class="composer">
+          <div id="attachments" class="attachments" hidden></div>
           <textarea id="prompt" rows="2" placeholder="Escribe tu mensaje… (Enter para enviar, Shift+Enter para salto de línea)"></textarea>
           <div class="composer-row">
+            <button id="btn-attach" class="btn ghost attach-btn" type="button" title="Adjuntar archivos de texto (Ctrl+U)" aria-label="Adjuntar archivos">📎</button>
+            <input id="file-input" type="file" multiple hidden>
             <label class="check" id="tools-label" title="El modelo podrá leer y escribir en tu proyecto">
               <input type="checkbox" id="use-tools">
               <span>Acceso a archivos del proyecto</span>
@@ -263,6 +266,6 @@
   <div id="modal-root"></div>
   <div id="toast-root"></div>
 
-  <script src="/static/app.js?v=18"></script>
+  <script src="/static/app.js?v=19"></script>
 </body>
 </html>

@@ -521,6 +521,48 @@ label > input, label > select { margin-top: 4px; }
 .composer .btn { flex: 0 0 auto; }
 .status { flex: 1; color: var(--dim); font-size: 11px; text-align: right; }
 
+/* Adjuntos del mensaje */
+.attach-btn { padding: 5px 9px; font-size: 14px; line-height: 1; }
+.attachments { display: flex; flex-wrap: wrap; gap: 6px; }
+.attach-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 260px;
+  padding: 3px 6px 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11px;
+}
+.attach-chip .attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-chip .attach-size { color: var(--dim); font-size: 10px; flex: 0 0 auto; }
+.attach-chip .attach-remove {
+  background: none;
+  border: none;
+  color: var(--dim);
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  flex: 0 0 auto;
+}
+.attach-chip .attach-remove:hover { color: var(--red); }
+.msg-expand {
+  display: inline-block;
+  margin-top: 6px;
+  margin-left: 4px;
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--accent);
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.msg-expand:hover { background: var(--panel-3); }
+
 .generator {
   background: var(--panel);
   border: 1px solid var(--border);

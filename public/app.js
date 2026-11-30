@@ -40,6 +40,7 @@ const state = {
   selected: null,
   project: "",
   messages: [],
+  attachments: [],
   history: [],
   conversationId: null,
   busy: false,
@@ -1296,6 +1297,18 @@ function bindEvents() {
 
   $("btn-clear").addEventListener("click", clearChat);
   $("btn-send").addEventListener("click", () => sendChat());
+  $("btn-attach")?.addEventListener("click", () => $("file-input").click());
+  $("file-input")?.addEventListener("change", async (event) => {
+    const input = event.target;
+    await addAttachments(input.files);
+    input.value = "";
+  });
+  $("attachments")?.addEventListener("click", (event) => {
+    const btn = event.target.closest("[data-attach-remove]");
+    if (!btn) return;
+    state.attachments.splice(Number(btn.dataset.attachRemove), 1);
+    renderAttachments();
+  });
   $("auto-switch-free")?.addEventListener("change", (event) => {
     state.autoSwitchFree = Boolean(event.target.checked);
     savePrefs();
@@ -2391,7 +2404,28 @@ function addMessage(kind, text) {
     item.dataset.raw = text || "";
     item.innerHTML = `<div class="msg-body"></div>`;
     const body = item.querySelector(".msg-body");
-    body.innerHTML = kind === "user" ? esc(text) : markdown(text);
+    if (kind === "user") {
+      const full = String(text || "");
+      if (full.length > 1200) {
+        // Mensajes largos (por ejemplo, un archivo adjunto): vista previa + botón.
+        const span = document.createElement("span");
+        span.textContent = full.slice(0, 1200) + "…";
+        body.appendChild(span);
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "msg-expand";
+        more.textContent = `Mostrar todo (${fmtBytes(full.length)})`;
+        more.addEventListener("click", () => {
+          span.textContent = full;
+          more.remove();
+        });
+        body.appendChild(more);
+      } else {
+        body.innerHTML = esc(full);
+      }
+    } else {
+      body.innerHTML = markdown(text);
+    }
     if (text) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -2522,6 +2556,7 @@ async function clearChat() {
   }
   state.messages = [];
   state.conversationId = null;
+  clearAttachments();
   $("messages").innerHTML = "";
   updateConvContext();
   renderModels();
@@ -2728,18 +2763,108 @@ function findNextFreeModel(providerId, excludeUids = []) {
   return pool[0] || null;
 }
 
+/* ------------------------------------------------------------------ adjuntos del mensaje */
+
+const ATTACH_MAX_FILES = 8;
+const ATTACH_MAX_BYTES = 256 * 1024;
+const ATTACH_MAX_TOTAL = 700 * 1024;
+
+function fmtBytes(value) {
+  const n = Number(value || 0);
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderAttachments() {
+  const box = $("attachments");
+  if (!box) return;
+  const list = state.attachments || [];
+  box.innerHTML = "";
+  box.hidden = !list.length;
+  list.forEach((file, index) => {
+    const chip = document.createElement("span");
+    chip.className = "attach-chip";
+    chip.innerHTML =
+      `<span class="attach-name" title="${esc(file.name)}">📄 ${esc(file.name)}</span>` +
+      `<span class="attach-size">${fmtBytes(file.size)}</span>` +
+      `<button type="button" class="attach-remove" data-attach-remove="${index}" title="Quitar">✕</button>`;
+    box.appendChild(chip);
+  });
+}
+
+async function addAttachments(files) {
+  const incoming = Array.from(files || []);
+  let total = (state.attachments || []).reduce((sum, item) => sum + item.size, 0);
+  for (const file of incoming) {
+    if (state.attachments.length >= ATTACH_MAX_FILES) {
+      toast(`Puedes adjuntar como máximo ${ATTACH_MAX_FILES} archivos.`, "error");
+      break;
+    }
+    if (file.size > ATTACH_MAX_BYTES) {
+      toast(`${file.name}: supera el máximo de ${fmtBytes(ATTACH_MAX_BYTES)}.`, "error");
+      continue;
+    }
+    if (file.size === 0) {
+      toast(`${file.name}: está vacío.`, "error");
+      continue;
+    }
+    if (total + file.size > ATTACH_MAX_TOTAL) {
+      toast(`Los adjuntos superan ${fmtBytes(ATTACH_MAX_TOTAL)} en total.`, "error");
+      break;
+    }
+    let text = "";
+    try {
+      text = await file.text();
+    } catch {
+      toast(`${file.name}: no se pudo leer.`, "error");
+      continue;
+    }
+    if (text.includes("\u0000")) {
+      toast(`${file.name}: parece binario. Solo se admiten archivos de texto.`, "error");
+      continue;
+    }
+    state.attachments.push({ name: file.name, size: file.size, text });
+    total += file.size;
+  }
+  renderAttachments();
+}
+
+function clearAttachments() {
+  state.attachments = [];
+  renderAttachments();
+}
+
+// Texto que recibe el modelo: el mensaje y detrás cada archivo en un bloque de código.
+function attachmentPrompt(text) {
+  const blocks = (state.attachments || []).map((file) => {
+    const ext = (file.name.split(".").pop() || "txt").toLowerCase().replace(/[^a-z0-9]/g, "");
+    return `📎 ${file.name}\n\`\`\`${ext}\n${file.text}\n\`\`\``;
+  });
+  return [text, ...blocks].filter(Boolean).join("\n\n");
+}
+
+// Lo que se ve en la burbuja del chat (sin volcar el archivo entero).
+function attachmentSummary(text) {
+  const names = (state.attachments || []).map((file) => file.name).join(", ");
+  return [text, `📎 ${names}`].filter(Boolean).join("\n\n");
+}
+
 async function sendChat(retryCtx = null) {
   if (state.busy) return;
   const model = state.selected;
   const isRetry = Boolean(retryCtx);
   const text = isRetry ? retryCtx.text : $("prompt").value.trim();
+  const pending = isRetry ? [] : (state.attachments || []).slice();
   if (!model) { toast("Elige un modelo primero.", "error"); return; }
-  if (!text) return;
+  if (!text && !pending.length) return;
   if (!isRetry) {
-    state.messages.push({ role: "user", content: text });
-    addMessage("user", text);
+    const content = pending.length ? attachmentPrompt(text) : text;
+    state.messages.push({ role: "user", content });
+    addMessage("user", pending.length ? attachmentSummary(text) : text);
     $("prompt").value = "";
     $("prompt").style.height = "auto";
+    clearAttachments();
     updateConvContext();
   }
 
