@@ -31,6 +31,10 @@ export interface CustomProviderRecord {
   only_free?: boolean;
   /** Tokens por minuto del plan (opcional). Vacío = límite automático. */
   tpm?: number | null;
+  /** Motor/capacidades del proveedor: chat puro, chat+archivos, agente (shell), multimodal. */
+  engine?: "chat" | "files" | "agent" | "multimodal";
+  /** Si true, el navegador llama directamente al proveedor (sin pasar por el servidor). Útil para Ollama en el PC. */
+  client_direct?: boolean;
 }
 
 export interface ProviderPreset {

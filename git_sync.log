@@ -27,3 +27,39 @@ To https://github.com/miguelmarin18630/AI_Hub_Aistudio.git
 To https://github.com/miguelmarin18630/AI_Hub_Aistudio.git
    3ac0d67..972bd54  main -> main
 [30/11/2026 17:39:58,81] Cambios subidos correctamente. 
+[main be9984c] manual-sync: 2026-11-30 2031
+ 1 file changed, 9 insertions(+)
+To https://github.com/miguelmarin18630/AI_Hub_Aistudio.git
+   972bd54..be9984c  main -> main
+[30/11/2026 20:31:38,10] Cambios subidos correctamente. 
+From https://github.com/miguelmarin18630/AI_Hub_Aistudio
+   be9984c..15b042a  main       -> origin/main
+From https://github.com/miguelmarin18630/AI_Hub_Aistudio
+ * branch            main       -> FETCH_HEAD
+Updating be9984c..15b042a
+Fast-forward
+ .env.example                  |  38 ++--
+ DEPLOY.md                     |  25 +++
+ MEMORIA_DESPLIEGUE.md         |  16 +-
+ install.sh                    |  16 +-
+ package.json                  |   3 +-
+ public/app.js                 | 474 +++++++++++++++++++++++++++++++++++++-----
+ public/index.html             |  21 +-
+ public/styles.css             | 155 ++++++++++++++
+ public/sw.js                  |   6 +-
+ scripts/auto-update.sh        | 114 ++++++++++
+ scripts/clean-disk.sh         | 250 ++++++++++++++++++++++
+ scripts/install-autoupdate.sh | 164 +++++++++++++++
+ scripts/verify.ts             | 423 +++++++++++++++++++++++++++++++++++++
+ server.ts                     | 249 +++++++++++++++++++---
+ src/api.ts                    |  95 ++++++++-
+ src/catalog.ts                |   9 +-
+ src/custom.ts                 |  56 ++---
+ src/hardware.ts               |  64 +++++-
+ src/types.ts                  |   3 +-
+ 19 files changed, 2035 insertions(+), 146 deletions(-)
+ create mode 100644 scripts/auto-update.sh
+ create mode 100644 scripts/clean-disk.sh
+ create mode 100644 scripts/install-autoupdate.sh
+ create mode 100644 scripts/verify.ts
+[01/12/2026  1:49:44,71] Actualizado correctamente desde GitHub. 

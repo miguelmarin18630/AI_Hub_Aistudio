@@ -130,6 +130,16 @@ ingress:
 - **Etiqueta «Gratis»**: los modelos de imagen/vídeo ya no se marcan como gratuitos
   por llevar `flash` en el nombre ni por el tier gratuito de texto; solo si su ID
   lo declara (`…-free`) o si el usuario marca «Todos los modelos son gratuitos».
+- **Motor por proveedor**: cada proveedor puede configurar un «motor» (`chat`, `files`,
+  `agent`, `multimodal`) que determina el comportamiento del chat:
+  - `chat` (por defecto): envía historial con recorte TPM.
+  - `files`: chat + acceso a herramientas del proyecto.
+  - `agent`: agente completo (shell, archivos, git) mediante OpenCode.
+  - `multimodal`: chat con imágenes y vídeo.
+- **Llamada directa (`client_direct`)**: checkbox por proveedor. Cuando está activado
+  y el proveedor es Ollama con base `localhost:11434`, el navegador se conecta directo
+  al motor Ollama en la PC, saltándose el servidor AI Hub, el recorte TPM y el
+  historial triminado. El modelo responde usando la GPU/CPU de la máquina local.
 
 ### 4.2 Servidor Oracle
 

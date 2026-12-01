@@ -530,11 +530,13 @@ function getClientAuth(providerId) {
       api_key: String(rec.key || "").trim(),
       base: String(rec.base || "").trim(),
       tpm: Number(rec.tpm) > 0 ? Math.floor(Number(rec.tpm)) : null,
+      engine: rec.engine || "chat",
+      client_direct: Boolean(rec.client_direct),
     };
   }
   if (providerId === "openrouter") {
     const key = String(state.vault.openrouter_api_key || "").trim();
-    return key ? { api_key: key, base: "https://openrouter.ai/api/v1" } : null;
+    return key ? { api_key: key, base: "https://openrouter.ai/api/v1", engine: "chat", client_direct: false } : null;
   }
   return null;
 }
@@ -3402,6 +3404,21 @@ async function sendChat(retryCtx = null) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || `Error ${res.status}`);
     }
+    // --- NUEVO: Manejar modo directo ---
+    try {
+      const jsonData = await res.json();
+      if (jsonData.direct) {
+        // Cambiar a conexión directa con Ollama en el PC
+        const base = jsonData.base_url || "http://localhost:11434";
+        $("chat-status").textContent = `Conectando directo a Ollama en ${base}…`;
+        // Iniciar websocket/HTTP directo a Ollama
+        iniciarChatDirecto(base, model, state.messages, state.project);
+        throw new Error("direct-mode"); // saltar el bloque SSE de abajo
+      }
+    } catch (e) {
+      if (e.message !== "direct-mode") throw e;
+    }
+    // -------------------------------
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -3493,6 +3510,106 @@ async function sendChat(retryCtx = null) {
         assistant.remove();
       }
       $("chat-status").textContent = "Detenido.";
+    }
+  } finally {
+    state.busy = false;
+    state.controller = null;
+    $("btn-send").disabled = false;
+    $("btn-stop").hidden = true;
+    await saveConversation();
+    renderModels();
+    loadUsage();
+  }
+}
+
+/* ------------------------------------------------------------------ chat directo (Ollama-PC) */
+async function iniciarChatDirecto(base, model, messages, project) {
+  const payload = {
+    stateless: true,
+    provider: model.provider,
+    uid: model.uid,
+    category: model.category,
+    model_context: model.context || null,
+    client_auth: getClientAuth(model.provider),
+    project: project,
+    use_tools: $("use-tools") && $("use-tools").checked && !!project,
+    messages: messages,
+  };
+  const baseUrl = base.replace(/\/+$/, "") + "/api";
+  try {
+    const res = await fetch(baseUrl + "/chat", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: state.controller.signal,
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.error || `Error ${res.status} directo`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const cursor = () => `<span class="cursor"></span>`;
+    $("chat-status").textContent = `Listo (directo ${base})`;
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf("\n\n")) !== -1) {
+        const raw = buffer.slice(0, index);
+        buffer = buffer.slice(index + 2);
+        for (const line of raw.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+          let event;
+          try { event = JSON.parse(line.slice(5).trim()); } catch { continue; }
+          if (event.type === "delta") {
+            answer += event.text;
+            body.innerHTML = markdown(answer) + cursor();
+            $("messages").scrollTop = $("messages").scrollHeight;
+          } else if (event.type === "tool") {
+            addMessage("tool", `${event.status === "error" ? "⚠" : event.status === "done" ? "✓" : "⚙"} ${event.name} · ${event.detail || ""}`);
+          } else if (event.type === "system") {
+            addMessage("system", event.message);
+          } else if (event.type === "done") {
+            const localStats = recordLocalUsage(model.provider, model.uid, event.usage || {});
+            const uText = describeLocalUsage(localStats);
+            $("chat-status").textContent = `Listo en ${event.elapsed}s · ${uText}`;
+            updateConvContext(event.context);
+            loadUsage(true);
+            loadFiles();
+            break;
+          } else if (event.type === "error") {
+            streamErrorMsg = String(event.message || "Error al responder.");
+          }
+        }
+      }
+    }
+    if (streamErrorMsg && !answer.trim()) {
+      throw new Error(streamErrorMsg);
+    }
+    if (answer.trim()) {
+      state.messages.push({ role: "assistant", content: answer });
+      assistant.dataset.raw = answer;
+      body.innerHTML = markdown(answer);
+      const actions = document.createElement("span");
+      actions.className = "msg-copy-inline";
+      actions.innerHTML = `<button type="button" class="msg-copy-btn" data-copy-msg title="Copiar respuesta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
+      body.appendChild(actions);
+    } else {
+      assistant.remove();
+    }
+    if (streamErrorMsg && answer.trim()) {
+      addMessage("error", streamErrorMsg);
+    }
+  } catch (exc) {
+    if (exc.name !== "AbortError" && exc.message !== "direct-mode") {
+      if (!answer.trim()) assistant.remove();
+      const errMsg = exc.message || "Error inesperado.";
+      addMessage("error", errMsg);
+      $("chat-status").textContent = "";
     }
   } finally {
     state.busy = false;
@@ -4034,6 +4151,17 @@ async function openSettings(tab = "main") {
       <p id="preset-help" class="hint"></p>
       <div class="modal-row">
         <input id="custom-tpm" type="number" min="0" step="500" placeholder="Tokens por minuto (TPM) de tu plan · vacío = automático" autocomplete="off">
+        <label class="check"><input type="checkbox" id="custom-direct" ${!state.vault || !state.vault.custom_providers || state.vault.custom_providers.some((p) => p.id === "ollama") ? "checked" : ""}> Llamada directa (navegador → Ollama-PC)</label>
+      </div>
+      <div class="modal-row">
+        <label class="select"><span>Motor</span>
+          <select id="custom-engine">
+            <option value="chat" ${("chat") ? "selected" : ""}>Chat puro</option>
+            <option value="files" ${("files") ? "selected" : ""}>Chat + Archivos</option>
+            <option value="agent" ${("agent") ? "selected" : ""}>Agente (shell + tools)</option>
+            <option value="multimodal" ${("multimodal") ? "selected" : ""}>Multimodal (imágenes/vídeo)</option>
+          </select>
+        </label>
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="only-free" checked> Solo los modelos que sean gratuitos</label>
@@ -4257,6 +4385,8 @@ async function openSettings(tab = "main") {
       only_free: Boolean($("only-free")?.checked),
       all_free: Boolean($("all-free")?.checked),
       tpm: Number($("custom-tpm")?.value) > 0 ? Math.floor(Number($("custom-tpm").value)) : null,
+      engine: $("custom-engine") ? $("custom-engine").value : "chat",
+      client_direct: Boolean($("custom-direct")?.checked),
     };
     state.vault.custom_providers.push(record);
     await saveUserVault();
@@ -4516,6 +4646,17 @@ async function openEditProvider(id) {
       </div>
       <div class="modal-row">
         <input id="edit-tpm" type="number" min="0" step="500" value="${provider.tpm ? provider.tpm : ""}" placeholder="Tokens por minuto (TPM) de tu plan · vacío = automático" autocomplete="off">
+        <label class="check"><input type="checkbox" id="edit-direct" ${provider.client_direct ? "checked" : ""}> Llamada directa (navegador → Ollama-PC)</label>
+      </div>
+      <div class="modal-row">
+        <label class="select"><span>Motor</span>
+          <select id="edit-engine">
+            <option value="chat" ${provider.engine === "chat" || !provider.engine ? "selected" : ""}>Chat puro</option>
+            <option value="files" ${provider.engine === "files" ? "selected" : ""}>Chat + Archivos</option>
+            <option value="agent" ${provider.engine === "agent" ? "selected" : ""}>Agente (shell + tools)</option>
+            <option value="multimodal" ${provider.engine === "multimodal" ? "selected" : ""}>Multimodal (imágenes/vídeo)</option>
+          </select>
+        </label>
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="edit-only-free" ${provider.only_free ? "checked" : ""}> Solo los modelos que sean gratuitos</label>
@@ -4544,6 +4685,8 @@ async function openEditProvider(id) {
     if (name) provider.name = name;
     provider.base = base;
     if (key) provider.key = key;
+    provider.engine = document.querySelector("#edit-engine") ? document.querySelector("#edit-engine").value : "chat";
+    provider.client_direct = Boolean(document.querySelector("#edit-direct")?.checked);
     const cats = [
       document.querySelector("#edit-cat-code").checked ? "code" : "",
       document.querySelector("#edit-cat-media").checked ? "media" : "",

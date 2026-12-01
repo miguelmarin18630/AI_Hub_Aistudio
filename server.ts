@@ -115,20 +115,24 @@ function normalizeClientProviders(raw: unknown): CustomProviderRecord[] {
       all_free: Boolean(rec.all_free),
       only_free: Boolean(rec.only_free),
       tpm: Number.isFinite(rawTpm) && rawTpm > 0 ? Math.floor(rawTpm) : null,
+      engine: rec.engine as "chat" | "files" | "agent" | "multimodal" || "chat",
+      client_direct: Boolean(rec.client_direct),
     });
   }
   return out;
 }
 
-function parseClientAuth(raw: unknown): { apiKey: string; base: string; tpm?: number | null } | null {
+function parseClientAuth(raw: unknown): { apiKey: string; base: string; tpm?: number | null; engine?: "chat" | "files" | "agent" | "multimodal"; client_direct?: boolean } | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const apiKey = String(obj.api_key || "").trim();
   const base = String(obj.base || "").trim().replace(/\/+$/, "");
-  if (base && !/^https?:\/\//.test(base)) return null;
+  if (base && !/^https?:\/\/.*/.test(base)) return null;
   const rawTpm = Number(obj.tpm);
   const tpm = Number.isFinite(rawTpm) && rawTpm > 0 ? Math.floor(rawTpm) : null;
-  return { apiKey, base, tpm };
+  const engine: "chat" | "files" | "agent" | "multimodal" | undefined = ("engine" in obj && typeof obj.engine === "string") ? (obj.engine as "chat" | "files" | "agent" | "multimodal") : undefined;
+  const client_direct: boolean | undefined = "client_direct" in obj && typeof obj.client_direct === "boolean" ? obj.client_direct : undefined;
+  return { apiKey, base, tpm, engine, client_direct };
 }
 
 function allModels(cfg: UserConfig): { providers: ProviderInfo[]; models: ModelPayload[] } {
@@ -1621,6 +1625,8 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
   const cfg = config.loadConfig();
   const stateless = Boolean(data.stateless);
   const clientAuth = parseClientAuth(data.client_auth);
+  const engine = data.engine as "chat" | "files" | "agent" | "multimodal" || "chat";
+  const clientDirect = Boolean(data.client_direct);
   const providers = new Map(providerList(cfg).map((p) => [p.id, p]));
   const hasClientCustom = Boolean(clientAuth && clientAuth.base);
   // Ollama is a built-in local provider that doesn't need a custom record
@@ -1722,6 +1728,15 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
   // (Groq, Cerebras…) limitan los tokens por minuto e incluyen el historial.
   const savedCustom = !stateless ? custom.getCustom(cfg, providerId) : null;
   const resolvedBase = String(clientAuth?.base || savedCustom?.base || "").trim();
+  // --- Modo directo (client_direct + Ollama) ---
+  if (clientDirect && resolvedBase && /^https?:\/\/(localhost|127\.0\.0\.1)/.test(resolvedBase)) {
+    // El navegador se conecta directo a Ollama en el PC.
+    // Retornamos JSON con la base URL para que el frontend establezca la conexión.
+    res.status(200).json({ direct: true, base_url: resolvedBase });
+    return;
+  }
+  // -------------------------------
+
   const tpm = chat.providerTpm(
     providerId,
     resolvedBase || (providerId === "openrouter" ? api.BASE : "")
