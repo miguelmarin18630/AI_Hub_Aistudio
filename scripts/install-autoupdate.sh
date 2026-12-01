@@ -142,12 +142,25 @@ EOF
   echo "  - Logs:   sudo journalctl -u ai-hub-autoupdate -f"
   echo "  - Probar: sudo systemctl start ai-hub-autoupdate.service"
 else
+  # Cron tiene resolución de 1 minuto: se convierte el intervalo a una spec válida
+  # (segundos -> minutos redondeando al alza; horas -> "0 */N ...").
   CRON_SPEC="*/2 * * * *"
-  if [[ "$INTERVAL" =~ ^([0-9]+)(m|min)$ ]]; then
-    MINS="${BASH_REMATCH[1]}"
-    if [[ "$MINS" -ge 1 && "$MINS" -le 59 ]]; then
-      CRON_SPEC="*/$MINS * * * *"
-    fi
+  if [[ "$INTERVAL" =~ ^([0-9]+)(s|sec)$ ]]; then
+    SECS=$((10#${BASH_REMATCH[1]}))
+    MINS=$(( (SECS + 59) / 60 ))
+    if [[ "$MINS" -lt 1 ]]; then MINS=1; fi
+    if [[ "$MINS" -gt 59 ]]; then MINS=59; fi
+    CRON_SPEC="*/$MINS * * * *"
+  elif [[ "$INTERVAL" =~ ^([0-9]+)(m|min)$ ]]; then
+    MINS=$((10#${BASH_REMATCH[1]}))
+    if [[ "$MINS" -lt 1 ]]; then MINS=1; fi
+    if [[ "$MINS" -gt 59 ]]; then MINS=59; fi
+    CRON_SPEC="*/$MINS * * * *"
+  elif [[ "$INTERVAL" =~ ^([0-9]+)(h|hr)$ ]]; then
+    HOURS=$((10#${BASH_REMATCH[1]}))
+    if [[ "$HOURS" -lt 1 ]]; then HOURS=1; fi
+    if [[ "$HOURS" -gt 23 ]]; then HOURS=23; fi
+    CRON_SPEC="0 */$HOURS * * *"
   fi
   cat > /etc/cron.d/ai-hub-autoupdate <<EOF
 SHELL=/bin/bash

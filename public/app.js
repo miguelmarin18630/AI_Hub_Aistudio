@@ -2319,6 +2319,8 @@ function updatePullProgressDom() {
   const gBar = $("global-pull-bar");
   if (!p) {
     if (gBar) gBar.hidden = true;
+    const wrapEl = $("pull-progress-wrap");
+    if (wrapEl) wrapEl.hidden = true;
     return;
   }
   const clamped = Math.max(0, Math.min(100, Math.round(p.pct || 0)));
@@ -2414,7 +2416,7 @@ async function pullOllamaModelOnServer(model) {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: model.uid }),
+      body: JSON.stringify({ model: model.uid, size_gb: modelSizeGB(model) || 0 }),
     });
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));

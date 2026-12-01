@@ -151,18 +151,15 @@ const PROFILE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export function profile(): HardwareProfile {
   const now = Date.now();
-  const disk = detectDiskSpace();
   if (profileCache && now - profileCache.ts < PROFILE_TTL) {
     const cached = profileCache.data;
     return {
       ...cached,
       free_ram_gb: round1(os.freemem() / GB),
-      disk_free_gb: disk.disk_free_gb,
-      disk_total_gb: disk.disk_total_gb,
-      disk_path: disk.disk_path,
       checked_at: now,
     };
   }
+  const disk = detectDiskSpace();
   const totalGb = os.totalmem() / GB;
   const freeGb = os.freemem() / GB;
   const reserved = Math.min(Math.max(2, totalGb * 0.2), 6);

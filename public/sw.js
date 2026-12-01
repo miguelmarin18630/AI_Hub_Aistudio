@@ -1,12 +1,12 @@
-const CACHE_NAME = "aihub-pwa-v1.14.6";
+const CACHE_NAME = "aihub-pwa-v1.14.7";
 const APP_SHELL = [
   "/",
   "/manifest.json",
   "/pwa-192x192.png",
   "/pwa-512x512.png",
   "/apple-touch-icon.png",
-  "/static/styles.css?v=20",
-  "/static/app.js?v=24",
+  "/static/styles.css?v=21",
+  "/static/app.js?v=25",
   "/static/marin-mark-128.png",
   "/static/marin-logo.png",
 ];

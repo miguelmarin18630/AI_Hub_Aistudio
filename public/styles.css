@@ -659,6 +659,7 @@ label > input, label > select { margin-top: 4px; }
   padding-top: 6px;
   border-top: 1px solid rgba(242, 184, 75, 0.25);
 }
+.pull-progress-wrap[hidden] { display: none; }
 .pull-progress-head {
   display: flex;
   justify-content: space-between;

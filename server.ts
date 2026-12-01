@@ -684,10 +684,15 @@ app.post("/api/ollama/pull", async (req: AuthedRequest, res) => {
     res.status(400).json({ error: "Nombre de modelo no válido." });
     return;
   }
-  const hw = hardware.profile();
-  if (hw.disk_free_gb > 0 && hw.disk_free_gb < 1.2) {
+  const rawSize = Number(req.body?.size_gb || 0);
+  const sizeGb = Number.isFinite(rawSize) && rawSize > 0 ? Math.min(rawSize, 500) : 0;
+  const disk = hardware.detectDiskSpace();
+  const neededGb = sizeGb > 0 ? Math.round((sizeGb + 0.5) * 10) / 10 : 1.2;
+  if (disk.disk_free_gb > 0 && disk.disk_free_gb < neededGb) {
     res.status(400).json({
-      error: `Espacio insuficiente en el disco del servidor (${hw.disk_free_gb} GB libres). Elimina algún modelo antes de descargar otro.`,
+      error: sizeGb > 0
+        ? `Espacio insuficiente en el disco del servidor: ${disk.disk_free_gb} GB libres y este modelo necesita ~${neededGb} GB. Elimina algún modelo antes de descargar otro.`
+        : `Espacio insuficiente en el disco del servidor (${disk.disk_free_gb} GB libres). Elimina algún modelo antes de descargar otro.`,
     });
     return;
   }
