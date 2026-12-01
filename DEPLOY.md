@@ -81,6 +81,24 @@ sudo ./install.sh
 # 3. Configurar el túnel (ver arriba)
 ```
 
+### Actualización automática desde GitHub (`systemd` o `cron`)
+`install.sh` configura automáticamente un timer de `systemd` (`ai-hub-autoupdate.timer`) que revisa GitHub cada 2 minutos y ejecuta `git pull` + reinicio solo cuando hay commits nuevos.
+
+Si ya tenías el servidor instalado y quieres activarlo:
+```bash
+cd AI_Hub_Aistudio
+git pull
+sudo bash scripts/install-autoupdate.sh          # Timer systemd cada 2 min (recomendado)
+# o si prefieres cron:
+sudo bash scripts/install-autoupdate.sh --cron
+```
+
+Comprobar estado y logs:
+```bash
+sudo systemctl status ai-hub-autoupdate.timer
+sudo journalctl -u ai-hub-autoupdate -f
+```
+
 ---
 
 ## Opción 3: Oracle Cloud (gratis perpetuo)

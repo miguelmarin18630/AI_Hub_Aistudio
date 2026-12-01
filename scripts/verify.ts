@@ -239,6 +239,8 @@ function checkStartupScripts(): void {
   for (const file of [
     "iniciar.cmd",
     "install.sh",
+    "scripts/auto-update.sh",
+    "scripts/install-autoupdate.sh",
     "Actualizar_Desde_GitHub.bat",
     "Actualizar_Desde_GitHub.vbs",
     "Subir_A_GitHub.bat",
@@ -249,9 +251,15 @@ function checkStartupScripts(): void {
     "Iniciar_Ollama.bat",
     "Iniciar_Ollama.vbs",
   ]) {
-    assert.ok(fs.existsSync(path.join(root, file)), `Falta lanzador de arranque ${file}`);
+    assert.ok(fs.existsSync(path.join(root, file)), `Falta lanzador o script ${file}`);
   }
-  console.log("✓ Lanzadores de arranque (Web + Túnel) OK");
+  const autoUpdate = fs.readFileSync(path.join(root, "scripts/auto-update.sh"), "utf8");
+  assert.ok(autoUpdate.includes("git_app fetch"), "auto-update.sh debe hacer git fetch antes de pull");
+  assert.ok(autoUpdate.includes("systemctl restart"), "auto-update.sh debe reiniciar el servicio systemd");
+  const installer = fs.readFileSync(path.join(root, "scripts/install-autoupdate.sh"), "utf8");
+  assert.ok(installer.includes("ai-hub-autoupdate.timer"), "install-autoupdate.sh debe crear el timer systemd");
+  assert.ok(installer.includes("/etc/cron.d/ai-hub-autoupdate"), "install-autoupdate.sh debe soportar --cron");
+  console.log("✓ Lanzadores de arranque y auto-actualización (systemd/cron) OK");
 }
 
 function checkAccessCodes(): void {

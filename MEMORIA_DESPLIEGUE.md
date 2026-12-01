@@ -226,13 +226,23 @@ cd C:\Proyectos\AI_Hub_Aistudio
 git add -A; git commit -m "cambios"; git push origin main
 ```
 
-En el servidor:
+En el servidor (manual):
 
 ```bash
 cd ~/AI_Hub_Aistudio
 git pull
 npm install
 sudo systemctl restart ai-hub-web
+```
+
+En el servidor (automático cada 2 min con `systemd` timer):
+
+```bash
+cd ~/AI_Hub_Aistudio
+sudo bash scripts/install-autoupdate.sh
+# Ver estado y logs:
+sudo systemctl status ai-hub-autoupdate.timer
+sudo journalctl -u ai-hub-autoupdate -f
 ```
 
 Para traer cambios del servidor al PC: `Actualizar_Desde_GitHub.bat`.

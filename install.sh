@@ -36,9 +36,12 @@ if [ ! -f "dist/index.html" ]; then
     npm run build
 fi
 
+APP_USER="${SUDO_USER:-$USER}"
+APP_DIR="$(pwd)"
+
 # 5. Crear directorio de datos
 sudo mkdir -p /var/lib/ai-hub
-sudo chown $USER:$USER /var/lib/ai-hub
+sudo chown "$APP_USER:$APP_USER" /var/lib/ai-hub
 
 # 6. Crear servicio systemd
 echo "Creando servicio systemd..."
@@ -49,8 +52,8 @@ After=network.target
 
 [Service]
 Type=simple
-User=$USER
-WorkingDirectory=$(pwd)
+User=$APP_USER
+WorkingDirectory=$APP_DIR
 Environment=NODE_ENV=production
 Environment=PORT=3000
 Environment=HOST=0.0.0.0
@@ -68,10 +71,17 @@ sudo systemctl daemon-reload
 sudo systemctl enable ai-hub-web
 sudo systemctl start ai-hub-web
 
+# 8. Configurar actualización automática desde GitHub (si es un repo Git)
+if [ -d ".git" ] && [ -f "scripts/install-autoupdate.sh" ]; then
+    echo "Configurando actualización automática desde GitHub..."
+    sudo APP_DIR="$APP_DIR" APP_USER="$APP_USER" bash scripts/install-autoupdate.sh
+fi
+
 echo ""
 echo "=== Instalación completada ==="
 echo "La app está corriendo en http://localhost:3000"
 echo "Para ver logs: sudo journalctl -u ai-hub-web -f"
+echo "Para ver logs auto-update: sudo journalctl -u ai-hub-autoupdate -f"
 echo "Para detener: sudo systemctl stop ai-hub-web"
 echo "Para reiniciar: sudo systemctl restart ai-hub-web"
 echo ""
