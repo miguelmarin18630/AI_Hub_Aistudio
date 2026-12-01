@@ -1192,13 +1192,6 @@ app.get("/api/project/dirs", (req: AuthedRequest, res) => {
   res.json({ current, parent, roots: quickRoots, dirs });
 });
 
-app.post("/api/project/browse", (req: AuthedRequest, res) => {
-  if (!requireAdmin(req, res)) return;
-  const cfg = config.loadConfig();
-  const root = projects.projectRoot(cfg);
-  res.json({ ok: true, path: root, name: path.basename(root) });
-});
-
 app.get("/api/github/status", async (req: AuthedRequest, res, next) => {
   if (!requireAdmin(req, res)) return;
   try {

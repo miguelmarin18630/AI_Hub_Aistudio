@@ -2439,6 +2439,9 @@ async function pullOllamaModelOnServer(model) {
         if (evt.error) throw new Error(evt.error);
         if (evt.done) {
           finished = true;
+          if (evt.success === false) {
+            throw new Error("Ollama terminó la descarga sin completarla. Comprueba el espacio en disco del servidor e inténtalo de nuevo.");
+          }
           break;
         }
         const total = Number(evt.total || 0);
@@ -2673,7 +2676,7 @@ async function toggleFavorite() {
 function renderCenterMode() {
   const model = state.selected;
   const isGenerator = model && (model.category === "image" || model.category === "video");
-  $("composer").hidden = !!isGenerator;
+  // Mantener el row de adjuntos visible para chat sin proyecto
   $("generator").hidden = !isGenerator;
   if (!isGenerator) return;
   const isVideo = model.category === "video";
@@ -4023,6 +4026,7 @@ async function openSettings(tab = "main") {
       <p id="preset-help" class="hint"></p>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="only-free" checked> Solo los modelos que sean gratuitos</label>
+        <label class="check"><input type="checkbox" id="all-free"> Todos los modelos son gratuitos</label>
         <label class="check"><input type="checkbox" id="cat-code"> Programación</label>
         <label class="check"><input type="checkbox" id="cat-media"> Imagen y vídeo</label>
         <button id="btn-add-provider" class="btn primary">Añadir y leer modelos</button>
@@ -4240,6 +4244,7 @@ async function openSettings(tab = "main") {
       color: presetObj.color || "#9aa4b2",
       categories,
       only_free: Boolean($("only-free")?.checked),
+      all_free: Boolean($("all-free")?.checked),
     };
     state.vault.custom_providers.push(record);
     await saveUserVault();
@@ -4499,6 +4504,7 @@ async function openEditProvider(id) {
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="edit-only-free" ${provider.only_free ? "checked" : ""}> Solo los modelos que sean gratuitos</label>
+        <label class="check"><input type="checkbox" id="edit-all-free" ${provider.all_free ? "checked" : ""}> Todos los modelos son gratuitos</label>
         <label class="check"><input type="checkbox" id="edit-cat-code" ${(provider.categories || []).includes("code") ? "checked" : ""}> Programación</label>
         <label class="check"><input type="checkbox" id="edit-cat-media" ${(provider.categories || []).includes("media") ? "checked" : ""}> Imagen y vídeo</label>
         <button id="btn-save-provider" class="btn primary">Guardar y leer modelos</button>
@@ -4529,6 +4535,7 @@ async function openEditProvider(id) {
     ].filter(Boolean);
     provider.categories = cats.length ? cats : ["code"];
     provider.only_free = Boolean(document.querySelector("#edit-only-free")?.checked);
+    provider.all_free = Boolean(document.querySelector("#edit-all-free")?.checked);
     await saveUserVault();
     syncStateFromVault();
     closeModal();
