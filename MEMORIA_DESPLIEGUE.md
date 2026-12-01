@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 01/12/2026 · versión de la app **1.14.7** · commit **3c84528**
+> Última actualización: 01/12/2026 · versión de la app **1.14.8** · commit **1adc95e**
 
 ---
 
