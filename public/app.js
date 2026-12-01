@@ -45,6 +45,8 @@ const state = {
   conversationId: null,
   busy: false,
   generating: false,
+  pullingModel: false,
+  activePull: null,
   controller: null,
   filePath: "",
   mobile: false,
@@ -2221,15 +2223,20 @@ function renderDetail() {
     .map((tag) => `<span class="tag">${esc(tag)}</span>`)
     .join("");
   const isAdmin = state.user?.role === "admin";
+  const isPullingThis = Boolean(
+    state.activePull &&
+    state.activePull.provider === model.provider &&
+    state.activePull.uid === model.uid
+  );
   const downloadNotice = downloadable
     ? `<div class="download-callout">
          <div><strong>⬇ Este modelo requiere descarga previa</strong> en el servidor antes de chatear con él.</div>
          <code>ollama pull ${esc(model.uid)}</code>
          <div class="download-actions">
-           ${isAdmin ? `<button type="button" id="btn-pull-server" class="btn primary mini">⬇ Descargar en el servidor</button>` : ""}
+           ${isAdmin ? `<button type="button" id="btn-pull-server" class="btn primary mini"${state.pullingModel ? " disabled" : ""}>${isPullingThis && state.pullingModel ? "Descargando…" : "⬇ Descargar en el servidor"}</button>` : ""}
            <button type="button" id="btn-copy-pull" class="btn ghost mini">📋 Copiar comando</button>
          </div>
-         <div id="pull-progress-wrap" class="pull-progress-wrap" hidden>
+         <div id="pull-progress-wrap" class="pull-progress-wrap"${isPullingThis ? "" : " hidden"}>
            <div class="pull-progress-head">
              <span id="pull-status">Preparando descarga…</span>
              <strong id="pull-pct">0%</strong>
@@ -2265,6 +2272,7 @@ function renderDetail() {
   $("btn-pull-server")?.addEventListener("click", () => pullOllamaModelOnServer(model));
   $("conv-title").textContent = model.name;
   $("conv-sub").textContent = `${model.provider_name} · ${model.group_label || ""} · ${model.price_text}${downloadable ? " · ⬇ Requiere descarga" : ""}`;
+  if (isPullingThis) updatePullProgressDom();
   loadUsage();
 }
 
@@ -2286,33 +2294,97 @@ function translatePullStatus(status) {
   return status;
 }
 
-async function pullOllamaModelOnServer(model) {
-  const btn = $("btn-pull-server");
-  const wrapEl = $("pull-progress-wrap");
-  const statusEl = $("pull-status");
-  const pctEl = $("pull-pct");
-  const fillEl = $("pull-bar-fill");
-  const bytesEl = $("pull-bytes");
-  const trackEl = wrapEl?.querySelector(".pull-bar-track");
-  if (!btn || !model || state.pullingModel) return;
-
-  const setBar = (pct, label, bytesText = "", indeterminate = false) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-    if (statusEl) statusEl.textContent = label;
-    if (pctEl) pctEl.textContent = indeterminate ? "…" : `${clamped}%`;
+function updatePullProgressDom() {
+  const p = state.activePull;
+  const gBar = $("global-pull-bar");
+  if (!p) {
+    if (gBar) gBar.hidden = true;
+    return;
+  }
+  const clamped = Math.max(0, Math.min(100, Math.round(p.pct || 0)));
+  if (gBar) {
+    gBar.hidden = false;
+    const gTitle = $("global-pull-title");
+    const gPct = $("global-pull-pct");
+    const gFill = $("global-pull-fill");
+    const gStatus = $("global-pull-status");
+    const gBytes = $("global-pull-bytes");
+    const gClose = $("global-pull-close");
+    const gTrack = gBar.querySelector(".pull-bar-track");
+    if (gTitle) gTitle.textContent = p.done ? `✓ ${p.uid}` : `⬇ Descargando ${p.uid}`;
+    if (gPct) gPct.textContent = p.indeterminate ? "…" : `${clamped}%`;
+    if (gFill) {
+      gFill.classList.toggle("indeterminate", Boolean(p.indeterminate));
+      gFill.style.width = p.indeterminate ? "35%" : `${clamped}%`;
+    }
+    if (gTrack) gTrack.setAttribute("aria-valuenow", String(clamped));
+    if (gStatus) gStatus.textContent = p.label || "";
+    if (gBytes) gBytes.textContent = p.bytesText || "";
+    if (gClose) gClose.hidden = Boolean(state.pullingModel);
+  }
+  const selected = state.selected;
+  if (selected && selected.provider === p.provider && selected.uid === p.uid) {
+    const wrapEl = $("pull-progress-wrap");
+    const statusEl = $("pull-status");
+    const pctEl = $("pull-pct");
+    const fillEl = $("pull-bar-fill");
+    const bytesEl = $("pull-bytes");
+    const trackEl = wrapEl?.querySelector(".pull-bar-track");
+    if (wrapEl) wrapEl.hidden = false;
+    if (statusEl) statusEl.textContent = p.label || "";
+    if (pctEl) pctEl.textContent = p.indeterminate ? "…" : `${clamped}%`;
     if (fillEl) {
-      fillEl.classList.toggle("indeterminate", indeterminate);
-      fillEl.style.width = indeterminate ? "35%" : `${clamped}%`;
+      fillEl.classList.toggle("indeterminate", Boolean(p.indeterminate));
+      fillEl.style.width = p.indeterminate ? "35%" : `${clamped}%`;
     }
     if (trackEl) trackEl.setAttribute("aria-valuenow", String(clamped));
-    if (bytesEl) bytesEl.textContent = bytesText;
+    if (bytesEl) bytesEl.textContent = p.bytesText || "";
+  }
+}
+
+async function pullOllamaModelOnServer(model) {
+  if (!model || state.pullingModel) return;
+  if (state.activePull?.hideTimer) {
+    clearTimeout(state.activePull.hideTimer);
+  }
+
+  const setBar = (pct, label, bytesText = "", indeterminate = false, done = false) => {
+    state.activePull = {
+      ...(state.activePull || {}),
+      uid: model.uid,
+      provider: model.provider,
+      pct: Math.max(0, Math.min(100, Math.round(pct))),
+      label,
+      bytesText,
+      indeterminate,
+      done,
+    };
+    updatePullProgressDom();
   };
 
   state.pullingModel = true;
-  btn.disabled = true;
-  btn.textContent = "Descargando…";
-  if (wrapEl) wrapEl.hidden = false;
-  setBar(0, `Conectando con Ollama (${model.uid})…`, "", true);
+  const gTitle = $("global-pull-title");
+  if (gTitle) {
+    gTitle.onclick = () => {
+      const target = state.models.find((m) => m.provider === model.provider && m.uid === model.uid);
+      if (target) selectModel(target, true);
+    };
+  }
+  const gClose = $("global-pull-close");
+  if (gClose) {
+    gClose.onclick = () => {
+      if (state.pullingModel) return;
+      state.activePull = null;
+      updatePullProgressDom();
+    };
+  }
+
+  const btn = $("btn-pull-server");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Descargando…";
+  }
+  setBar(0, `Conectando con Ollama (${model.uid})…`, "", true, false);
 
   const layers = new Map();
   let lastPct = 0;
@@ -2366,28 +2438,47 @@ async function pullOllamaModelOnServer(model) {
           }
           const pct = sumTotal > 0 ? Math.min(100, Math.round((sumDone / sumTotal) * 100)) : 0;
           lastPct = Math.max(lastPct, pct);
-          setBar(lastPct, label, `${formatBytesGB(sumDone)} / ${formatBytesGB(sumTotal)}`, false);
+          setBar(lastPct, label, `${formatBytesGB(sumDone)} / ${formatBytesGB(sumTotal)}`, false, false);
         } else if (evt.status) {
           const isPost = /verifying|writing|success/i.test(String(evt.status));
           if (evt.status === "success") {
-            setBar(100, label, bytesEl?.textContent || "", false);
+            setBar(100, label, state.activePull?.bytesText || "", false, false);
           } else {
-            setBar(isPost ? Math.max(lastPct, 99) : lastPct, label, bytesEl?.textContent || "", !isPost && lastPct === 0);
+            setBar(
+              isPost ? Math.max(lastPct, 99) : lastPct,
+              label,
+              state.activePull?.bytesText || "",
+              !isPost && lastPct === 0,
+              false
+            );
           }
         }
       }
     }
-    if (finished || wrapEl) {
-      setBar(100, "Descarga completada. Actualizando catálogo…", bytesEl?.textContent || "", false);
-      await refreshCatalog(false, [model.provider]);
+    if (finished || state.activePull) {
+      state.pullingModel = false;
+      setBar(100, "Descarga completada. Catálogo actualizado.", state.activePull?.bytesText || "", false, true);
+      if (!state.busy) {
+        await refreshCatalog(false, [model.provider]);
+      }
       await checkOllamaStatus();
       toast(`Modelo ${model.uid} descargado en el servidor.`, "ok");
+      if (state.activePull) {
+        state.activePull.hideTimer = setTimeout(() => {
+          if (!state.pullingModel && state.activePull?.done) {
+            state.activePull = null;
+            updatePullProgressDom();
+          }
+        }, 6000);
+      }
     }
   } catch (exc) {
+    state.pullingModel = false;
     toast(exc.message || "No se pudo descargar el modelo en el servidor.", "error");
-    setBar(lastPct, exc.message || "Error al descargar.", "", false);
+    setBar(lastPct, exc.message || "Error al descargar.", "", false, false);
   } finally {
     state.pullingModel = false;
+    updatePullProgressDom();
     if ($("btn-pull-server")) {
       $("btn-pull-server").disabled = false;
       $("btn-pull-server").textContent = "⬇ Descargar en el servidor";

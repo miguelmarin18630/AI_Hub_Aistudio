@@ -17,7 +17,7 @@
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
   <link rel="icon" href="/static/marin-mark-128.png" type="image/png">
-  <link rel="stylesheet" href="/static/styles.css?v=19">
+  <link rel="stylesheet" href="/static/styles.css?v=20">
 </head>
 <body>
   <div id="app" hidden>
@@ -125,6 +125,23 @@
             <small id="conv-context" class="usage-dim"></small>
           </div>
           <button id="btn-clear" class="btn ghost small" title="Nuevo chat (Ctrl+N)">＋ Nuevo chat</button>
+        </div>
+
+        <div id="global-pull-bar" class="global-pull-bar" hidden>
+          <div class="global-pull-head">
+            <button type="button" id="global-pull-title" class="global-pull-link" title="Ir al modelo que se está descargando">⬇ Descargando modelo…</button>
+            <div class="global-pull-right">
+              <strong id="global-pull-pct">0%</strong>
+              <button type="button" id="global-pull-close" class="icon-btn" title="Ocultar barra" hidden>✕</button>
+            </div>
+          </div>
+          <div class="pull-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div id="global-pull-fill" class="pull-bar-fill" style="width:0%"></div>
+          </div>
+          <div class="global-pull-meta">
+            <span id="global-pull-status">Preparando descarga…</span>
+            <span id="global-pull-bytes"></span>
+          </div>
         </div>
 
         <div id="messages" class="messages"></div>
@@ -271,6 +288,6 @@
   <div id="modal-root"></div>
   <div id="toast-root"></div>
 
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/app.js?v=23"></script>
 </body>
 </html>
