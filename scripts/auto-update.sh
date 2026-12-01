@@ -57,9 +57,10 @@ git_app() {
   run_as_app git -C "$APP_DIR" -c "safe.directory=$APP_DIR" "$@"
 }
 
-if ! git_app fetch --quiet origin "$BRANCH"; then
-  log "Aviso: no se pudo consultar origin/$BRANCH (sin red o timeout)."
-  exit 0
+FETCH_ERR=""
+if ! FETCH_ERR="$(git_app fetch --quiet origin "$BRANCH" 2>&1)"; then
+  log "Error al consultar origin/$BRANCH: ${FETCH_ERR:-sin red o timeout}"
+  exit 1
 fi
 
 LOCAL_SHA="$(git_app rev-parse HEAD)"

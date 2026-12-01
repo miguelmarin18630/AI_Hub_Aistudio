@@ -101,6 +101,9 @@ fi
 
 if [[ "$MODE" == "systemd" ]] && command -v systemctl >/dev/null 2>&1; then
   rm -f /etc/cron.d/ai-hub-autoupdate
+  if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -q "aihub-autoupdate.sh"; then
+    (crontab -l 2>/dev/null | grep -v "aihub-autoupdate.sh") | crontab - || true
+  fi
 
   cat > /etc/systemd/system/ai-hub-autoupdate.service <<EOF
 [Unit]
