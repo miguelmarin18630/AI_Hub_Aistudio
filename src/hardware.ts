@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 
 /**
  * Perfil del equipo que ejecuta la app. Se usa para avisar de qué modelos
@@ -18,6 +20,10 @@ export interface HardwareProfile {
   capacity_gb: number;
   /** Memoria que se reserva al sistema operativo y al resto de programas. */
   reserved_gb: number;
+  /** Espacio libre en disco para almacenar modelos locales de Ollama. */
+  disk_free_gb: number;
+  disk_total_gb: number;
+  disk_path: string;
   checked_at: number;
 }
 
@@ -90,6 +96,50 @@ function detectGpu(): { gpu: string | null; vram_gb: number } {
   return gpuCache;
 }
 
+function findExistingAncestor(target: string): string | null {
+  let cur = path.resolve(target);
+  while (true) {
+    try {
+      if (fs.existsSync(cur)) return cur;
+    } catch {
+      // ignore permission errors
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    cur = parent;
+  }
+}
+
+export function detectDiskSpace(): { disk_free_gb: number; disk_total_gb: number; disk_path: string } {
+  const candidates: string[] = [];
+  if (process.env.OLLAMA_MODELS) candidates.push(process.env.OLLAMA_MODELS);
+  if (process.platform !== "win32") {
+    candidates.push("/usr/share/ollama/.ollama/models");
+  }
+  candidates.push(path.join(os.homedir(), ".ollama", "models"), process.cwd(), path.parse(process.cwd()).root);
+
+  for (const raw of candidates) {
+    const existing = findExistingAncestor(raw);
+    if (!existing) continue;
+    try {
+      const stat = fs.statfsSync(existing);
+      const bsize = Number(stat.bsize || 0);
+      const total = Number(stat.blocks || 0) * bsize;
+      const avail = Number(stat.bavail || 0) * bsize;
+      if (total > 0 && Number.isFinite(avail)) {
+        return {
+          disk_free_gb: round1(avail / GB),
+          disk_total_gb: round1(total / GB),
+          disk_path: existing,
+        };
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return { disk_free_gb: 0, disk_total_gb: 0, disk_path: "" };
+}
+
 /**
  * Capacidad real para un modelo local: RAM total menos lo que necesita el
  * sistema, y como alternativa la VRAM dedicada si es mayor (Ollama descarga
@@ -101,9 +151,17 @@ const PROFILE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export function profile(): HardwareProfile {
   const now = Date.now();
+  const disk = detectDiskSpace();
   if (profileCache && now - profileCache.ts < PROFILE_TTL) {
     const cached = profileCache.data;
-    return { ...cached, free_ram_gb: round1(os.freemem() / GB), checked_at: now };
+    return {
+      ...cached,
+      free_ram_gb: round1(os.freemem() / GB),
+      disk_free_gb: disk.disk_free_gb,
+      disk_total_gb: disk.disk_total_gb,
+      disk_path: disk.disk_path,
+      checked_at: now,
+    };
   }
   const totalGb = os.totalmem() / GB;
   const freeGb = os.freemem() / GB;
@@ -123,6 +181,9 @@ export function profile(): HardwareProfile {
     vram_gb,
     capacity_gb: round1(capacity),
     reserved_gb: round1(reserved),
+    disk_free_gb: disk.disk_free_gb,
+    disk_total_gb: disk.disk_total_gb,
+    disk_path: disk.disk_path,
     checked_at: Date.now(),
   };
   profileCache = { data: result, ts: Date.now() };
@@ -134,5 +195,6 @@ export function describe(p: HardwareProfile): string {
   const bits = [`${p.total_ram_gb} GB de RAM`];
   if (p.gpu) bits.push(p.gpu);
   if (p.vram_gb) bits.push(`${p.vram_gb} GB VRAM`);
+  if (p.disk_free_gb > 0) bits.push(`${p.disk_free_gb} GB libres en disco`);
   return bits.join(" · ");
 }

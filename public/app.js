@@ -1233,7 +1233,11 @@ function bindEvents() {
         ).then((ok) => {
           if (!ok) return;
           api("/api/ollama/delete", { method: "POST", body: { model: model.uid } })
-            .then(() => { toast(`${model.name} eliminado.`, "ok"); refreshCatalog(true); })
+            .then(async () => {
+              toast(`${model.name} eliminado.`, "ok");
+              await refreshCatalog(true, [model.provider]);
+              await checkOllamaStatus();
+            })
             .catch((e) => toast(e.message, "error"));
         });
       }
@@ -1540,15 +1544,23 @@ async function checkOllamaStatus() {
   dot.onclick = null;
   try {
     const data = await api("/api/ollama/status");
+    if (data.disk_free_gb != null) {
+      state.hardware = {
+        ...(state.hardware || {}),
+        disk_free_gb: data.disk_free_gb,
+        disk_total_gb: data.disk_total_gb,
+      };
+    }
+    const diskTip = Number(data.disk_free_gb) > 0 ? ` · ${fmtGb(data.disk_free_gb)} libres en disco` : "";
     if (data.running) {
       dot.className = "ollama-status ok";
-      dot.title = `Ollama ${data.version} activo${data.loaded.length ? ` · ${data.loaded.join(", ")}` : ""}`;
+      dot.title = `Ollama ${data.version} activo${data.loaded.length ? ` · ${data.loaded.join(", ")}` : ""}${diskTip}`;
     } else {
       dot.className = "ollama-status down";
       const isAdmin = state.user && state.user.role === "admin";
       dot.title = isAdmin
-        ? "Ollama no está corriendo. Haz clic para arrancarlo."
-        : "Ollama no está corriendo en el servidor.";
+        ? `Ollama no está corriendo. Haz clic para arrancarlo.${diskTip}`
+        : `Ollama no está corriendo en el servidor.${diskTip}`;
       if (isAdmin) {
         dot.style.cursor = "pointer";
         dot.onclick = async () => {
@@ -2228,12 +2240,20 @@ function renderDetail() {
     state.activePull.provider === model.provider &&
     state.activePull.uid === model.uid
   );
+  const diskFree = Number(state.hardware?.disk_free_gb || 0);
+  const diskTotal = Number(state.hardware?.disk_total_gb || 0);
+  const modelGb = modelSizeGB(model);
+  const notEnoughDisk = Boolean(diskFree > 0 && modelGb && modelGb + 0.5 > diskFree);
+  const diskInfoHtml = diskFree > 0
+    ? `<div class="usage-dim" style="${notEnoughDisk ? "color:var(--red)" : ""}">💾 Espacio en servidor: <strong>${esc(fmtGb(diskFree))}</strong> libres${diskTotal > 0 ? ` de ${esc(fmtGb(diskTotal))}` : ""}${modelGb ? ` · modelo ~${esc(fmtGb(modelGb))}` : ""}${notEnoughDisk ? " · ⚠ No cabe en disco" : ""}</div>`
+    : "";
   const downloadNotice = downloadable
     ? `<div class="download-callout">
          <div><strong>⬇ Este modelo requiere descarga previa</strong> en el servidor antes de chatear con él.</div>
+         ${diskInfoHtml}
          <code>ollama pull ${esc(model.uid)}</code>
          <div class="download-actions">
-           ${isAdmin ? `<button type="button" id="btn-pull-server" class="btn primary mini"${state.pullingModel ? " disabled" : ""}>${isPullingThis && state.pullingModel ? "Descargando…" : "⬇ Descargar en el servidor"}</button>` : ""}
+           ${isAdmin ? `<button type="button" id="btn-pull-server" class="btn primary mini"${state.pullingModel || notEnoughDisk ? " disabled" : ""}>${isPullingThis && state.pullingModel ? "Descargando…" : "⬇ Descargar en el servidor"}</button>` : ""}
            <button type="button" id="btn-copy-pull" class="btn ghost mini">📋 Copiar comando</button>
          </div>
          <div id="pull-progress-wrap" class="pull-progress-wrap"${isPullingThis ? "" : " hidden"}>

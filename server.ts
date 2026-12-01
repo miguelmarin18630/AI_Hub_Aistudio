@@ -627,6 +627,7 @@ app.get("/api/hardware", (req: AuthedRequest, res) => {
 // Estado de Ollama: si está corriendo y qué modelos tiene cargados
 app.get("/api/ollama/status", (req: AuthedRequest, res) => {
   if (!requireUser(req, res)) return;
+  const hw = hardware.profile();
   const origin = api.normalizeOllamaOrigin(process.env.OLLAMA_URL || api.OLLAMA);
   fetch(`${origin}/api/version`, { signal: AbortSignal.timeout(3_000) })
     .then(async (r) => {
@@ -640,10 +641,22 @@ app.get("/api/ollama/status", (req: AuthedRequest, res) => {
           loaded = Array.isArray(psData.models) ? psData.models.map((m: { name?: string }) => String(m.name || "")) : [];
         }
       } catch { /* ignore */ }
-      res.json({ running: true, version: data.version, loaded });
+      res.json({
+        running: true,
+        version: data.version,
+        loaded,
+        disk_free_gb: hw.disk_free_gb,
+        disk_total_gb: hw.disk_total_gb,
+      });
     })
     .catch(() => {
-      res.json({ running: false, version: null, loaded: [] });
+      res.json({
+        running: false,
+        version: null,
+        loaded: [],
+        disk_free_gb: hw.disk_free_gb,
+        disk_total_gb: hw.disk_total_gb,
+      });
     });
 });
 
@@ -669,6 +682,13 @@ app.post("/api/ollama/pull", async (req: AuthedRequest, res) => {
   const model = String(req.body?.model || "").trim();
   if (!model || !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,120}$/.test(model)) {
     res.status(400).json({ error: "Nombre de modelo no válido." });
+    return;
+  }
+  const hw = hardware.profile();
+  if (hw.disk_free_gb > 0 && hw.disk_free_gb < 1.2) {
+    res.status(400).json({
+      error: `Espacio insuficiente en el disco del servidor (${hw.disk_free_gb} GB libres). Elimina algún modelo antes de descargar otro.`,
+    });
     return;
   }
   const origin = api.normalizeOllamaOrigin(process.env.OLLAMA_URL || api.OLLAMA);
