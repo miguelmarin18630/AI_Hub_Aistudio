@@ -241,6 +241,7 @@ function checkStartupScripts(): void {
     "install.sh",
     "scripts/auto-update.sh",
     "scripts/install-autoupdate.sh",
+    "scripts/clean-disk.sh",
     "Actualizar_Desde_GitHub.bat",
     "Actualizar_Desde_GitHub.vbs",
     "Subir_A_GitHub.bat",
@@ -259,7 +260,11 @@ function checkStartupScripts(): void {
   const installer = fs.readFileSync(path.join(root, "scripts/install-autoupdate.sh"), "utf8");
   assert.ok(installer.includes("ai-hub-autoupdate.timer"), "install-autoupdate.sh debe crear el timer systemd");
   assert.ok(installer.includes("/etc/cron.d/ai-hub-autoupdate"), "install-autoupdate.sh debe soportar --cron");
-  console.log("✓ Lanzadores de arranque y auto-actualización (systemd/cron) OK");
+  const cleaner = fs.readFileSync(path.join(root, "scripts/clean-disk.sh"), "utf8");
+  assert.ok(cleaner.includes("--dry-run"), "clean-disk.sh debe soportar --dry-run");
+  assert.ok(cleaner.includes("journalctl --vacuum-size"), "clean-disk.sh debe limpiar logs de journald");
+  assert.ok(cleaner.includes("npm") && cleaner.includes("prune"), "clean-disk.sh debe limpiar caché/paquetes de npm");
+  console.log("✓ Lanzadores de arranque, auto-actualización y limpieza de disco OK");
 }
 
 function checkAccessCodes(): void {

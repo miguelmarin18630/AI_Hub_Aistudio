@@ -99,6 +99,13 @@ sudo systemctl status ai-hub-autoupdate.timer
 sudo journalctl -u ai-hub-autoupdate -f
 ```
 
+### Limpieza de disco en el servidor
+Para liberar espacio ocupado por temporales antiguos, logs grandes, cachés/paquetes no utilizados de `npm`/`apt` y descargas parciales de Ollama (sin tocar tus datos ni modelos completados):
+```bash
+sudo bash scripts/clean-disk.sh --dry-run   # Simular antes de borrar
+sudo bash scripts/clean-disk.sh             # Ejecutar limpieza
+```
+
 ---
 
 ## Opción 3: Oracle Cloud (gratis perpetuo)

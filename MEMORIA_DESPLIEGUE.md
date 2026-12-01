@@ -354,7 +354,7 @@ sudo systemctl start ai-hub-web
 | "No se puede conectar con Ollama" | `systemctl status ollama`, `ollama list` |
 | El chat no responde nunca (sin error) | `journalctl -u ollama -n 40`: si no hay `POST /api/chat`, revisar que el servidor no aborte con `req.on("close")` (debe usarse `res.on("close")`); ver commit `eaf5820` |
 | Tras reiniciar la VM | `systemctl is-active ai-hub-web cloudflared ollama` |
-| Disco lleno | `df -h /`, `ollama rm <modelo>` |
+| Disco lleno | `df -h /`, `sudo bash scripts/clean-disk.sh`, `ollama rm <modelo>` |
 
 ---
 
@@ -365,6 +365,8 @@ sudo systemctl start ai-hub-web
 | `DEPLOY.md` | Guía de despliegue (Docker, Linux, Oracle, Raspberry Pi) |
 | `Dockerfile` / `docker-compose.yml` | Despliegue alternativo en contenedor |
 | `install.sh` | Instalador para Linux (systemd) |
+| `scripts/auto-update.sh` / `scripts/install-autoupdate.sh` | Auto-actualización desde GitHub (`systemd` / `cron`) |
+| `scripts/clean-disk.sh` | Limpieza segura de temporales, logs, cachés/paquetes npm y parciales de Ollama |
 | `iniciar.cmd` | Lanzador local del PC (web + túnel) |
 | `Iniciar_Ollama.bat` | Arranca Ollama en el PC sin Vulkan |
 | `Subir_A_GitHub.bat` / `Actualizar_Desde_GitHub.bat` | Sincronización con GitHub |
