@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 30/11/2026 · versión de la app **1.14.0** · commit **3cee2d1**
+> Última actualización: 01/12/2026 · versión de la app **1.14.6** · commit **edd01b0**
 
 ---
 
@@ -235,15 +235,24 @@ npm install
 sudo systemctl restart ai-hub-web
 ```
 
-En el servidor (automático cada 2 min con `systemd` timer):
+En el servidor (automático, `ai-hub-autoupdate.timer` cada 2 min):
 
 ```bash
 cd ~/AI_Hub_Aistudio
-sudo bash scripts/install-autoupdate.sh
+sudo bash scripts/install-autoupdate.sh   # instala/reaplica el timer
 # Ver estado y logs:
 sudo systemctl status ai-hub-autoupdate.timer
+sudo systemctl list-timers ai-hub-autoupdate.timer
 sudo journalctl -u ai-hub-autoupdate -f
 ```
+
+Cada ejecución de `scripts/auto-update.sh` hace: `git fetch` → si hay cambios,
+`git pull --ff-only` (o `reset --hard origin/main` si no hay fast-forward) →
+`npm install` **solo si cambian `package.json`/`package-lock.json`** → comprueba
+`node --check` de `public/app.js` y `public/sw.js` (**si falla, no reinicia**) →
+`systemctl restart ai-hub-web`. Usa `flock` para no solaparse y ejecuta git/npm
+como `ubuntu`. Instalar el timer elimina cualquier resto de cron antiguo
+(`/etc/cron.d/ai-hub-autoupdate` o una línea en el crontab de root).
 
 Para traer cambios del servidor al PC: `Actualizar_Desde_GitHub.bat`.
 
