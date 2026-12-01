@@ -46,6 +46,14 @@ function formatHttpError(status: number, body: string): string {
     // raw body
   }
   const low = message.toLowerCase();
+  if (status === 413) {
+    return (
+      "La petición supera el límite de tokens por minuto (TPM) del proveedor: " +
+      "cuenta el historial completo de la conversación, no solo tu último mensaje. " +
+      "Prueba «Nuevo chat» o usa un modelo con más TPM. " +
+      `(HTTP 413: ${message.slice(0, 240)})`
+    );
+  }
   if (
     status === 429 &&
     (low.includes("free-models-per-day") ||
@@ -315,7 +323,7 @@ export async function streamOllamaChat(
     );
   }
   if (!res.ok) {
-    throw new ApiError(formatHttpError(res.status, await res.text()));
+    throw new ApiError(formatHttpError(res.status, await res.text()), res.status);
   }
   const reader = res.body?.getReader();
   if (!reader) return {};
@@ -462,7 +470,7 @@ export async function streamOpenRouterChat(
     throw new ApiError(`Sin conexión con OpenRouter: ${(err as Error).message}`);
   }
   if (!res.ok) {
-    throw new ApiError(formatHttpError(res.status, await res.text()));
+    throw new ApiError(formatHttpError(res.status, await res.text()), res.status);
   }
   const reader = res.body?.getReader();
   if (!reader) return {};

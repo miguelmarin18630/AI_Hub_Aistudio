@@ -103,6 +103,7 @@ function normalizeClientProviders(raw: unknown): CustomProviderRecord[] {
     const rawCats = Array.isArray(rec.categories) ? rec.categories : ["code"];
     const categories = rawCats.filter((c: unknown) => c === "code" || c === "media") as string[];
     if (!categories.length) categories.push("code");
+    const rawTpm = Number(rec.tpm);
     out.push({
       id,
       name,
@@ -113,18 +114,21 @@ function normalizeClientProviders(raw: unknown): CustomProviderRecord[] {
       categories,
       all_free: Boolean(rec.all_free),
       only_free: Boolean(rec.only_free),
+      tpm: Number.isFinite(rawTpm) && rawTpm > 0 ? Math.floor(rawTpm) : null,
     });
   }
   return out;
 }
 
-function parseClientAuth(raw: unknown): { apiKey: string; base: string } | null {
+function parseClientAuth(raw: unknown): { apiKey: string; base: string; tpm?: number | null } | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
   const apiKey = String(obj.api_key || "").trim();
   const base = String(obj.base || "").trim().replace(/\/+$/, "");
   if (base && !/^https?:\/\//.test(base)) return null;
-  return { apiKey, base };
+  const rawTpm = Number(obj.tpm);
+  const tpm = Number.isFinite(rawTpm) && rawTpm > 0 ? Math.floor(rawTpm) : null;
+  return { apiKey, base, tpm };
 }
 
 function allModels(cfg: UserConfig): { providers: ProviderInfo[]; models: ModelPayload[] } {
@@ -1714,8 +1718,19 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
           ? chat.OLLAMA_CONTEXT
           : chat.DEFAULT_CONTEXT;
 
+  // La ventana del modelo no es el único tope: varios proveedores gratis
+  // (Groq, Cerebras…) limitan los tokens por minuto e incluyen el historial.
+  const savedCustom = !stateless ? custom.getCustom(cfg, providerId) : null;
+  const resolvedBase = String(clientAuth?.base || savedCustom?.base || "").trim();
+  const tpm = chat.providerTpm(
+    providerId,
+    resolvedBase || (providerId === "openrouter" ? api.BASE : "")
+  );
+  const tpmOverride = clientAuth?.tpm && clientAuth.tpm > 0 ? clientAuth.tpm : null;
+  const effectiveTpm = tpmOverride || tpm;
+
   const systemPrompt = root && useTools ? agent.systemPrompt(root) : chat.DEFAULT_SYSTEM_PROMPT;
-  const built = chat.buildMessages(messages, { limit, systemPrompt });
+  const built = chat.buildMessages(messages, { limit, systemPrompt, tpm: effectiveTpm });
 
   res.status(200);
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -1739,11 +1754,42 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
 
   const started = Date.now();
   sendEvent({ type: "start", model: uid, provider: providerId });
-  const trimNote = chat.contextNote(built.info);
-  if (trimNote) {
-    sendEvent({ type: "system", message: trimNote });
-  }
   const usageTotal: Record<string, number> = {};
+  let activeInfo = built.info;
+  let emittedChars = 0;
+  const initialNote = chat.contextNote(built.info);
+  if (initialNote) {
+    sendEvent({ type: "system", message: initialNote });
+  }
+
+  /**
+   * Reintenta una petición recortando el historial cuando el proveedor la
+   * rechaza por superar los tokens por minuto (p. ej. Groq gratis, 8K TPM).
+   * Solo se reintenta si aún no se ha enviado texto al cliente.
+   */
+  const withTpmRetry = async <T>(run: (msgs: ChatMessage[]) => Promise<T>): Promise<T> => {
+    let active = built;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await run(active.messages);
+      } catch (err) {
+        if (attempt >= 2 || emittedChars > 0 || !chat.isTpmLimitError(err)) throw err;
+        const next = chat.buildMessages(messages, {
+          limit,
+          systemPrompt,
+          tpm: chat.retryTpm(active.info, attempt + 1),
+        });
+        active = next;
+        activeInfo = next.info;
+        sendEvent({
+          type: "system",
+          message:
+            "El proveedor limita los tokens por minuto: se recorta el hilo a los " +
+            `últimos ${chat.fmtTokens(next.info.sent_tokens)} tokens y se reintenta.`,
+        });
+      }
+    }
+  };
 
   const runTool = (name: string, args: Record<string, unknown>, projectDir: string): string => {
     sendEvent({ type: "tool", status: "run", name, detail: agent.describeTool(name, args) });
@@ -1758,8 +1804,6 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
   };
 
   try {
-    const savedCustom = !stateless ? custom.getCustom(cfg, providerId) : null;
-    const resolvedBase = String(clientAuth?.base || savedCustom?.base || "").trim();
     const isOllama =
       providerId === "ollama" ||
       providerId.toLowerCase().includes("ollama") ||
@@ -1901,13 +1945,18 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
           });
         }
       } else {
-        const stats = await api.streamOpenRouterChat(
-          key,
-          uid,
-          built.messages,
-          (text) => sendEvent({ type: "delta", text }),
-          base,
-          abortController.signal
+        const stats = await withTpmRetry((msgs) =>
+          api.streamOpenRouterChat(
+            key,
+            uid,
+            msgs,
+            (text) => {
+              emittedChars += text.length;
+              sendEvent({ type: "delta", text });
+            },
+            base,
+            abortController.signal
+          )
         );
         addUsageTotals(usageTotal, stats);
       }
@@ -1931,12 +1980,12 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
       usage: usageTotal,
       usage_text: usageText,
       context: {
-        turns: built.info.turns,
-        tokens: built.info.tokens,
-        limit: built.info.limit,
-        dropped: built.info.dropped,
-        truncated: built.info.truncated,
-        note: trimNote,
+        turns: activeInfo.turns,
+        tokens: activeInfo.tokens,
+        limit: activeInfo.limit,
+        dropped: activeInfo.dropped,
+        truncated: activeInfo.truncated,
+        note: chat.contextNote(activeInfo),
       },
     });
   } catch (err) {

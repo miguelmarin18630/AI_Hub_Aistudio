@@ -122,6 +122,14 @@ ingress:
   `/api/ollama/delete`; contexto real por modelo vía `/api/show`.
 - Botón de borrar modelo, filtro "Solo los que caben", rediseño del botón copiar.
 - Arreglo del `JSON` mal formado en el cuerpo de las peticiones.
+- **Límite por tokens/minuto (TPM)**: el contexto se recorta también contra el TPM
+  del proveedor (Groq/Cerebras/SambaNova en su tier gratuito), no solo contra la
+  ventana del modelo. Si aun así el proveedor responde `413`, se reintenta con el
+  hilo recortado y se avisa en el chat. Cada proveedor admite un campo opcional
+  «TPM» (Ajustes → Proveedores) para planes de pago.
+- **Etiqueta «Gratis»**: los modelos de imagen/vídeo ya no se marcan como gratuitos
+  por llevar `flash` en el nombre ni por el tier gratuito de texto; solo si su ID
+  lo declara (`…-free`) o si el usuario marca «Todos los modelos son gratuitos».
 
 ### 4.2 Servidor Oracle
 

@@ -94,6 +94,8 @@ function normalizeVault(raw) {
         color: String(item.color || "#9aa4b2"),
         categories: Array.isArray(item.categories) && item.categories.length ? item.categories : ["code"],
         all_free: Boolean(item.all_free),
+        only_free: Boolean(item.only_free),
+        tpm: Number(item.tpm) > 0 ? Math.floor(Number(item.tpm)) : null,
       }));
   }
   if (raw.models_by_provider && typeof raw.models_by_provider === "object" && !Array.isArray(raw.models_by_provider)) {
@@ -524,7 +526,11 @@ function getClientAuth(providerId) {
   if (!state.vault) return null;
   const rec = (state.vault.custom_providers || []).find((p) => p.id === providerId);
   if (rec) {
-    return { api_key: String(rec.key || "").trim(), base: String(rec.base || "").trim() };
+    return {
+      api_key: String(rec.key || "").trim(),
+      base: String(rec.base || "").trim(),
+      tpm: Number(rec.tpm) > 0 ? Math.floor(Number(rec.tpm)) : null,
+    };
   }
   if (providerId === "openrouter") {
     const key = String(state.vault.openrouter_api_key || "").trim();
@@ -4026,6 +4032,9 @@ async function openSettings(tab = "main") {
         <input id="custom-key" name="aihub_provider_token" type="password" placeholder="Clave API (vacío si es local)" autocomplete="new-password" readonly data-lpignore="true" data-1p-ignore="true">
       </div>
       <p id="preset-help" class="hint"></p>
+      <div class="modal-row">
+        <input id="custom-tpm" type="number" min="0" step="500" placeholder="Tokens por minuto (TPM) de tu plan · vacío = automático" autocomplete="off">
+      </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="only-free" checked> Solo los modelos que sean gratuitos</label>
         <label class="check"><input type="checkbox" id="all-free"> Todos los modelos son gratuitos</label>
@@ -4247,6 +4256,7 @@ async function openSettings(tab = "main") {
       categories,
       only_free: Boolean($("only-free")?.checked),
       all_free: Boolean($("all-free")?.checked),
+      tpm: Number($("custom-tpm")?.value) > 0 ? Math.floor(Number($("custom-tpm").value)) : null,
     };
     state.vault.custom_providers.push(record);
     await saveUserVault();
@@ -4504,6 +4514,9 @@ async function openEditProvider(id) {
         <input id="edit-base" name="aihub_edit_provider_endpoint" type="text" value="${esc(provider.base)}" placeholder="URL base" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
         <input id="edit-key" name="aihub_edit_provider_token" type="password" placeholder="Nueva clave (vacío = no cambiar)" autocomplete="new-password" readonly data-lpignore="true" data-1p-ignore="true">
       </div>
+      <div class="modal-row">
+        <input id="edit-tpm" type="number" min="0" step="500" value="${provider.tpm ? provider.tpm : ""}" placeholder="Tokens por minuto (TPM) de tu plan · vacío = automático" autocomplete="off">
+      </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="edit-only-free" ${provider.only_free ? "checked" : ""}> Solo los modelos que sean gratuitos</label>
         <label class="check"><input type="checkbox" id="edit-all-free" ${provider.all_free ? "checked" : ""}> Todos los modelos son gratuitos</label>
@@ -4538,6 +4551,8 @@ async function openEditProvider(id) {
     provider.categories = cats.length ? cats : ["code"];
     provider.only_free = Boolean(document.querySelector("#edit-only-free")?.checked);
     provider.all_free = Boolean(document.querySelector("#edit-all-free")?.checked);
+    const editTpm = Number(document.querySelector("#edit-tpm")?.value);
+    provider.tpm = Number.isFinite(editTpm) && editTpm > 0 ? Math.floor(editTpm) : null;
     await saveUserVault();
     syncStateFromVault();
     closeModal();

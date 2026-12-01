@@ -5,6 +5,52 @@ export const OLLAMA_CONTEXT = 8_192;
 export const RESERVE_TOKENS = 1_024;
 export const CLI_CONTEXT = 12_000;
 
+/**
+ * Límite de tokens por minuto (TPM) del tier gratuito de algunos proveedores.
+ * La ventana de contexto puede ser enorme (p. ej. 131K en gpt-oss-120b), pero
+ * el proveedor rechaza con 413 cualquier petición que sume más tokens de los
+ * que permite por minuto, y también cuenta las respuestas anteriores del hilo.
+ */
+const PROVIDER_TPM: Array<{ id: RegExp; base: RegExp; tpm: number }> = [
+  { id: /^groq$/, base: /api\.groq\.com/, tpm: 8_000 },
+  { id: /^cerebras$/, base: /api\.cerebras\.ai/, tpm: 6_000 },
+  { id: /^sambanova$/, base: /api\.sambanova\.ai/, tpm: 8_000 },
+];
+
+/** Tokens que se dejan libres dentro del TPM para la respuesta del modelo. */
+export const TPM_OUTPUT_RESERVE = 1_500;
+
+export function providerTpm(providerId: string, baseUrl?: string | null): number | null {
+  const id = String(providerId || "")
+    .toLowerCase()
+    .replace(/^custom_/, "")
+    .replace(/[-_]\d+$/, "");
+  const base = String(baseUrl || "").toLowerCase();
+  for (const entry of PROVIDER_TPM) {
+    if (entry.id.test(id) || entry.base.test(base)) return entry.tpm;
+  }
+  return null;
+}
+
+/** ¿El error es un rechazo del proveedor por superar los tokens por minuto? */
+export function isTpmLimitError(err: unknown): boolean {
+  const status = Number((err as { statusCode?: number })?.statusCode || 0);
+  const message = String((err as Error)?.message || "").toLowerCase();
+  if (!message) return false;
+  const tpm = /per minute|per-minute|\btpm\b|request too large|too many tokens|por minuto/.test(
+    message
+  );
+  if (status === 413 && (tpm || /token|large/.test(message))) return true;
+  return tpm && /limit|exceed|too large|rate/.test(message);
+}
+
+/** Presupuesto (TPM efectivo) para un reintento tras un 413 de tokens por minuto. */
+export function retryTpm(info: ContextInfo, attempt: number): number {
+  const factor = attempt <= 1 ? 0.5 : 0.3;
+  const sent = Math.max(1_200, Number(info.sent_tokens || 0));
+  return Math.floor(sent * factor) + RESERVE_TOKENS;
+}
+
 export const DEFAULT_SYSTEM_PROMPT =
   "Eres AI Hub, un asistente de IA útil, directo y honesto. " +
   "Responde en el idioma del usuario (por defecto, en español). " +
@@ -154,10 +200,16 @@ export function buildMessages(
     limit?: number;
     systemPrompt?: string;
     reserve?: number;
+    tpm?: number | null;
   } = {}
 ): { messages: ChatMessage[]; info: ContextInfo } {
   const clean = normalized(history);
-  const limit = Math.max(1024, Math.floor(opts.limit || DEFAULT_CONTEXT));
+  const windowLimit = Math.max(1024, Math.floor(opts.limit || DEFAULT_CONTEXT));
+  const tpm = Number(opts.tpm || 0);
+  const tpmLimit = tpm > 0 ? Math.max(1024, tpm - TPM_OUTPUT_RESERVE) : 0;
+  // El límite real de la petición es el menor entre la ventana del modelo y
+  // los tokens por minuto del proveedor (que también cuenta el historial).
+  const limit = tpmLimit > 0 ? Math.min(windowLimit, tpmLimit) : windowLimit;
   const systemPrompt = opts.systemPrompt !== undefined ? opts.systemPrompt : DEFAULT_SYSTEM_PROMPT;
   const reserve = opts.reserve !== undefined ? opts.reserve : RESERVE_TOKENS;
   const system: ChatMessage | null = systemPrompt ? { role: "system", content: systemPrompt } : null;

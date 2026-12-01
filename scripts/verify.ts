@@ -10,7 +10,7 @@ import * as github from "../src/github.ts";
 import * as hardware from "../src/hardware.ts";
 import * as githubSync from "../src/sync.ts";
 import { APP_VERSION } from "../src/types.ts";
-import type { ChatMessage, ModelData } from "../src/types.ts";
+import type { ChatMessage, CustomProviderRecord, ModelData } from "../src/types.ts";
 
 function checkVersion(): void {
   const pkgPath = path.resolve(process.cwd(), "package.json");
@@ -55,6 +55,42 @@ function checkContextTrimming(): void {
   const note = chat.contextNote(info);
   assert.ok(note.includes("Contexto:"), "Debe emitir aviso en español al recortar");
   console.log(`✓ Recorte de contexto OK (${note})`);
+}
+
+function checkTpmBudget(): void {
+  assert.equal(chat.providerTpm("groq", "https://api.groq.com/openai/v1"), 8_000);
+  assert.equal(chat.providerTpm("custom", "https://api.cerebras.ai/v1"), 6_000);
+  assert.equal(chat.providerTpm("openrouter", "https://openrouter.ai/api/v1"), null);
+
+  // Historial de ~9K tokens en un modelo de 131K de ventana: sin TPM no se
+  // recortaría, pero Groq gratis (8K TPM) debe limitar la petición.
+  const block = "contexto de prueba con muchas palabras ".repeat(220);
+  const history: ChatMessage[] = [
+    { role: "user", content: "Turno 1: " + block },
+    { role: "assistant", content: "Respuesta 1: " + block },
+    { role: "user", content: "Turno 2: " + block },
+    { role: "assistant", content: "Respuesta 2: " + block },
+    { role: "user", content: "Pregunta final" },
+  ];
+  const wide = chat.buildMessages(history, { limit: 131_072 });
+  assert.ok(wide.info.sent_tokens > 8_000, "Sin TPM el hilo debe pasar de 8K tokens");
+  const capped = chat.buildMessages(history, { limit: 131_072, tpm: 8_000 });
+  assert.ok(
+    capped.info.sent_tokens <= 8_000 - chat.TPM_OUTPUT_RESERVE,
+    `Con TPM 8K la petición debe quedar bajo el límite (quedó en ${capped.info.sent_tokens})`
+  );
+  assert.ok(capped.info.sent < wide.info.sent, "Debe recortar mensajes antiguos por TPM");
+
+  const tooLarge = Object.assign(new Error("Request too large: tokens per minute (TPM): Limit 8000"), {
+    statusCode: 413,
+  });
+  assert.equal(chat.isTpmLimitError(tooLarge), true, "El 413 de TPM debe reconocerse");
+  assert.equal(chat.isTpmLimitError(new Error("Clave no válida")), false);
+  assert.ok(
+    chat.retryTpm(capped.info, 1) < capped.info.limit,
+    "El reintento debe usar un presupuesto menor que el intento fallido"
+  );
+  console.log("✓ Presupuesto por TPM y reintento con hilo recortado OK");
 }
 
 function checkCatalogRelevanceAndPayload(): void {
@@ -199,6 +235,57 @@ function checkFreeModelRules(): void {
   assert.equal(custom.isFreeModel("deepseek-coder"), true);
   assert.equal(custom.isFreeModel("mistral-small-latest"), true);
   assert.equal(custom.isFreeModel("llama-3.3-70b-versatile"), false);
+  const geminiRecord: CustomProviderRecord = {
+    id: "gemini",
+    name: "Google Gemini",
+    base: "https://generativelanguage.googleapis.com/v1beta/openai",
+    key: "",
+    glyph: "✦",
+    color: "#4285f4",
+    categories: ["code", "image"],
+  };
+  assert.equal(
+    custom.isFreeModelFor(geminiRecord, "gemini-2.5-flash-image", "image"),
+    false,
+    "Los modelos de imagen no son gratis por llevar 'flash' en el nombre"
+  );
+  assert.equal(custom.isFreeModelFor(geminiRecord, "gemini-2.5-flash", "code"), true);
+  assert.equal(custom.isFreeModelFor(geminiRecord, "flux-free", "image"), true);
+  assert.equal(
+    custom.isFreeModelFor({ ...geminiRecord, all_free: true }, "gemini-2.5-flash-image", "image"),
+    true,
+    "«Todos los modelos son gratuitos» debe respetarse también en imágenes"
+  );
+  const freeBase: ModelData = {
+    provider: "custom_gemini",
+    uid: "gemini-2.5-flash",
+    name: "Gemini 2.5 Flash",
+    category: "code",
+    free: true,
+    p_in: 0,
+    p_out: 0,
+    price: 0,
+    unit: "1M tokens",
+    context: 1_048_576,
+    desc: "",
+    tags: [],
+    extra: {},
+  };
+  const mixedModels: ModelData[] = [
+    freeBase,
+    { ...freeBase, uid: "gemini-2.5-flash-image", name: "Nano Banana", category: "image", free: false },
+    { ...freeBase, uid: "gpt-4o", name: "GPT-4o", free: false },
+  ];
+  const onlyFree = custom.filterOnlyFree(mixedModels, true);
+  assert.equal(onlyFree.length, 2, "El filtro «solo gratuitos» conserva la imagen de pago");
+  assert.ok(
+    onlyFree.some((m) => m.category === "image"),
+    "El modelo de imagen no debe desaparecer por no ser gratuito"
+  );
+  assert.ok(
+    !onlyFree.some((m) => m.uid === "gpt-4o"),
+    "El filtro sí debe ocultar modelos de chat de pago"
+  );
   assert.equal(
     catalog.isHiddenModel({
       provider: "custom_openrouter",
@@ -404,6 +491,7 @@ async function main(): Promise<void> {
   checkVersion();
   checkTwoTurnMemory();
   checkContextTrimming();
+  checkTpmBudget();
   checkCatalogRelevanceAndPayload();
   checkModelGroups();
   checkPwaCompliance();

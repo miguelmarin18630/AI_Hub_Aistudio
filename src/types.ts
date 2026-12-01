@@ -1,4 +1,4 @@
-export const APP_VERSION = "1.14.7";
+export const APP_VERSION = "1.14.8";
 
 export type ModelGroup = "code" | "reasoning" | "vision" | "chat" | "image" | "video";
 
@@ -29,6 +29,8 @@ export interface CustomProviderRecord {
   categories: string[];
   all_free?: boolean;
   only_free?: boolean;
+  /** Tokens por minuto del plan (opcional). Vacío = límite automático. */
+  tpm?: number | null;
 }
 
 export interface ProviderPreset {

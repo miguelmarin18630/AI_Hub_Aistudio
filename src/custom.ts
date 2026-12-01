@@ -294,6 +294,21 @@ const FREE_TIER_PROVIDERS = new Set([
   "sambanova",
 ]);
 
+/** ¿Este modelo concreto es gratuito según el proveedor y su categoría? */
+export function isFreeModelFor(
+  record: CustomProviderRecord,
+  modelId: string,
+  category: "code" | "image" | null
+): boolean {
+  if (category === "image") {
+    // Los tiers gratuitos son de texto: no cubren generación de imágenes. Un
+    // modelo de imagen solo se marca gratis si el usuario lo declara en
+    // "todos los modelos son gratuitos" o si su propio ID lo dice ("...-free").
+    return Boolean(record.all_free) || /(^|[^a-z])(free|gratis)([^a-z]|$)/i.test(modelId);
+  }
+  return hasFreeTier(record) || isFreeModel(modelId);
+}
+
 export function hasFreeTier(record: CustomProviderRecord): boolean {
   if (record.all_free) return true;
   const id = String(record.id || "").toLowerCase().replace(/^custom_/, "").replace(/_\d+$/, "");
@@ -341,6 +356,14 @@ export function providerEntry(record: CustomProviderRecord): ProviderInfo {
   };
 }
 
+/** Filtro «Solo los modelos que sean gratuitos»: el chat se filtra, la media no. */
+export function filterOnlyFree(models: ModelData[], onlyFree: boolean): ModelData[] {
+  if (!onlyFree) return models;
+  // Los modelos de imagen/vídeo casi nunca tienen tier gratuito y ocultarlos
+  // impediría usarlos aunque el usuario los quiera para generar.
+  return models.filter((m) => m.free || m.category !== "code");
+}
+
 export async function fetchCustomModels(record: CustomProviderRecord): Promise<ModelData[]> {
   const base = String(record.base || "").trim().replace(/\/+$/, "");
   if (!/^https?:\/\//.test(base)) {
@@ -349,7 +372,7 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
   const lowBase = base.toLowerCase();
   if (lowBase.includes("openrouter.ai")) {
     const orModels = await catalog.fetchOpenRouterCatalog(record.id, false, false);
-    return record.only_free ? orModels.filter((m) => m.free) : orModels;
+    return filterOnlyFree(orModels, Boolean(record.only_free));
   }
   if (record.id.toLowerCase().includes("ollama") || lowBase.includes(":11434")) {
     return await catalog.fetchOllamaCatalog(record.id, base);
@@ -384,7 +407,10 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
     const isOpenAI = base.toLowerCase().includes("api.openai.com");
     const [pIn, pOut] = isOpenAI ? openaiPrice(modelId) : [null, null];
     const hasOpenAIPaidPrice = isOpenAI && (pIn != null || pOut != null);
-    const isFree = hasOpenAIPaidPrice ? false : (hasFreeTier(record) || isFreeModel(modelId));
+    // Los tiers gratuitos son de texto: no cubren generación de imágenes. Un
+    // modelo de imagen solo se marca gratis si el usuario lo declara o si su
+    // propio ID lo dice ("...-free"), nunca por el heurístico de nombre.
+    const isFree = hasOpenAIPaidPrice ? false : isFreeModelFor(record, modelId, category);
     let customPaid: boolean;
     if (hasOpenAIPaidPrice) {
       tags.push("de pago");
@@ -425,7 +451,7 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
     throw new api.ApiError("La API respondió, pero no encontré modelos de chat ni de imagen.");
   }
   if (record.only_free) {
-    const freeOnly = models.filter((m) => m.free);
+    const freeOnly = filterOnlyFree(models, true);
     if (!freeOnly.length) {
       throw new api.ApiError(
         "Este proveedor no tiene modelos gratuitos detectados. Edítalo y desmarca «Solo los modelos que sean gratuitos» si quieres ver los de pago."
