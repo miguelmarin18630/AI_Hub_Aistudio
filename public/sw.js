@@ -1,4 +1,4 @@
-const CACHE_NAME = "aihub-pwa-v1.14.8";
+const CACHE_NAME = "aihub-pwa-v1.14.10";
 const APP_SHELL = [
   "/",
   "/manifest.json",
