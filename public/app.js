@@ -3383,42 +3383,39 @@ async function sendChat(retryCtx = null) {
 
   try {
     const project = state.project;
+    const payload = {
+      stateless: true,
+      provider: model.provider,
+      uid: model.uid,
+      category: model.category,
+      model_context: model.context || null,
+      client_auth: getClientAuth(model.provider),
+      project: project,
+      use_tools: $("use-tools").checked && !!project,
+      messages: state.messages,
+    };
     const res = await fetch("/api/chat", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        stateless: true,
-        provider: model.provider,
-        uid: model.uid,
-        category: model.category,
-        model_context: model.context || null,
-        client_auth: getClientAuth(model.provider),
-        project: project,
-        use_tools: $("use-tools").checked && !!project,
-        messages: state.messages,
-      }),
+      body: JSON.stringify(payload),
       signal: state.controller.signal,
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || `Error ${res.status}`);
     }
-    // --- NUEVO: Manejar modo directo ---
-    try {
-      const jsonData = await res.json();
-      if (jsonData.direct) {
-        // Cambiar a conexión directa con Ollama en el PC
-        const base = jsonData.base_url || "http://localhost:11434";
-        $("chat-status").textContent = `Conectando directo a Ollama en ${base}…`;
-        // Iniciar websocket/HTTP directo a Ollama
-        iniciarChatDirecto(base, model, state.messages, state.project);
-        throw new Error("direct-mode"); // saltar el bloque SSE de abajo
+    // El servidor responde JSON solo cuando indica modo directo (Ollama en el PC).
+    // Cualquier otra respuesta es SSE (`data: ...`), NO se debe parsear como JSON.
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      const jsonData = await res.json().catch(() => null);
+      if (jsonData && jsonData.direct && jsonData.base_url) {
+        await runDirectChat(jsonData.base_url, model, payload, assistant, body);
+        return; // sendChat.finally se encarga de limpiar estado
       }
-    } catch (e) {
-      if (e.message !== "direct-mode") throw e;
+      throw new Error((jsonData && jsonData.error) || "Respuesta inesperada del servidor.");
     }
-    // -------------------------------
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -3523,102 +3520,81 @@ async function sendChat(retryCtx = null) {
 }
 
 /* ------------------------------------------------------------------ chat directo (Ollama-PC) */
-async function iniciarChatDirecto(base, model, messages, project) {
-  const payload = {
-    stateless: true,
-    provider: model.provider,
-    uid: model.uid,
-    category: model.category,
-    model_context: model.context || null,
-    client_auth: getClientAuth(model.provider),
-    project: project,
-    use_tools: $("use-tools") && $("use-tools").checked && !!project,
-    messages: messages,
-  };
-  const baseUrl = base.replace(/\/+$/, "") + "/api";
+
+/** Devuelve la base compatible con OpenAI: .../v1 */
+function openAiBaseUrl(base) {
+  const clean = String(base || "").replace(/\/+$/, "");
+  if (!clean) return "";
+  return /\/v1$/.test(clean) ? clean : clean + "/v1";
+}
+
+/**
+ * Chat directo navegador → Ollama del PC (formato OpenAI SSE).
+ * Reutiliza la burbuja `assistant`/`body` que ya creó sendChat y deja que su
+ * `finally` restaure el estado. Lanza errores para que sendChat los muestre.
+ */
+async function runDirectChat(base, model, payload, assistant, body) {
+  const endpoint = openAiBaseUrl(base) + "/chat/completions";
+  $("chat-status").textContent = `Conectando directo a ${base}…`;
+  let res;
   try {
-    const res = await fetch(baseUrl + "/chat", {
+    res = await fetch(endpoint, {
       method: "POST",
-      credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ model: model.uid, messages: payload.messages, stream: true }),
       signal: state.controller.signal,
     });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || `Error ${res.status} directo`);
-    }
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    const cursor = () => `<span class="cursor"></span>`;
-    $("chat-status").textContent = `Listo (directo ${base})`;
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      buffer += decoder.decode(chunk.value, { stream: true });
-      let index;
-      while ((index = buffer.indexOf("\n\n")) !== -1) {
-        const raw = buffer.slice(0, index);
-        buffer = buffer.slice(index + 2);
-        for (const line of raw.split("\n")) {
-          if (!line.startsWith("data:")) continue;
-          let event;
-          try { event = JSON.parse(line.slice(5).trim()); } catch { continue; }
-          if (event.type === "delta") {
-            answer += event.text;
-            body.innerHTML = markdown(answer) + cursor();
-            $("messages").scrollTop = $("messages").scrollHeight;
-          } else if (event.type === "tool") {
-            addMessage("tool", `${event.status === "error" ? "⚠" : event.status === "done" ? "✓" : "⚙"} ${event.name} · ${event.detail || ""}`);
-          } else if (event.type === "system") {
-            addMessage("system", event.message);
-          } else if (event.type === "done") {
-            const localStats = recordLocalUsage(model.provider, model.uid, event.usage || {});
-            const uText = describeLocalUsage(localStats);
-            $("chat-status").textContent = `Listo en ${event.elapsed}s · ${uText}`;
-            updateConvContext(event.context);
-            loadUsage(true);
-            loadFiles();
-            break;
-          } else if (event.type === "error") {
-            streamErrorMsg = String(event.message || "Error al responder.");
-          }
-        }
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    throw new Error(
+      `No se pudo conectar con Ollama en ${base}. Revisa que Ollama esté encendido ` +
+      `y que acepte este origen; en el PC ejecuta: set OLLAMA_ORIGINS=https://aistudio.marinweb.org && ollama serve`
+    );
+  }
+  if (!res.ok) {
+    const txt = await res.text().catch(() => "");
+    throw new Error(`Ollama directo (HTTP ${res.status}): ${txt.slice(0, 200) || "sin detalle"}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let answer = "";
+  let streamError = "";
+  const cursor = `<span class="cursor"></span>`;
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    buffer += decoder.decode(chunk.value, { stream: true });
+    let index;
+    while ((index = buffer.indexOf("\n")) !== -1) {
+      const line = buffer.slice(0, index).trim();
+      buffer = buffer.slice(index + 1);
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") continue;
+      let event;
+      try { event = JSON.parse(data); } catch { continue; }
+      if (event.error) { streamError = (event.error && event.error.message) || String(event.error); continue; }
+      const delta = event.choices && event.choices[0] && event.choices[0].delta && event.choices[0].delta.content;
+      if (delta) {
+        answer += delta;
+        body.innerHTML = markdown(answer) + cursor;
+        $("messages").scrollTop = $("messages").scrollHeight;
       }
     }
-    if (streamErrorMsg && !answer.trim()) {
-      throw new Error(streamErrorMsg);
-    }
-    if (answer.trim()) {
-      state.messages.push({ role: "assistant", content: answer });
-      assistant.dataset.raw = answer;
-      body.innerHTML = markdown(answer);
-      const actions = document.createElement("span");
-      actions.className = "msg-copy-inline";
-      actions.innerHTML = `<button type="button" class="msg-copy-btn" data-copy-msg title="Copiar respuesta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
-      body.appendChild(actions);
-    } else {
-      assistant.remove();
-    }
-    if (streamErrorMsg && answer.trim()) {
-      addMessage("error", streamErrorMsg);
-    }
-  } catch (exc) {
-    if (exc.name !== "AbortError" && exc.message !== "direct-mode") {
-      if (!answer.trim()) assistant.remove();
-      const errMsg = exc.message || "Error inesperado.";
-      addMessage("error", errMsg);
-      $("chat-status").textContent = "";
-    }
-  } finally {
-    state.busy = false;
-    state.controller = null;
-    $("btn-send").disabled = false;
-    $("btn-stop").hidden = true;
-    await saveConversation();
-    renderModels();
-    loadUsage();
+  }
+  if (streamError && !answer.trim()) throw new Error(streamError);
+  if (answer.trim()) {
+    state.messages.push({ role: "assistant", content: answer });
+    assistant.dataset.raw = answer;
+    body.innerHTML = markdown(answer);
+    const actions = document.createElement("span");
+    actions.className = "msg-copy-inline";
+    actions.innerHTML = `<button type="button" class="msg-copy-btn" data-copy-msg title="Copiar respuesta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
+    body.appendChild(actions);
+    $("chat-status").textContent = `Listo (directo ${base})`;
+  } else {
+    assistant.remove();
   }
 }
 

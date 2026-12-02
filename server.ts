@@ -1625,8 +1625,12 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
   const cfg = config.loadConfig();
   const stateless = Boolean(data.stateless);
   const clientAuth = parseClientAuth(data.client_auth);
-  const engine = data.engine as "chat" | "files" | "agent" | "multimodal" || "chat";
-  const clientDirect = Boolean(data.client_direct);
+  // `engine` y `client_direct` viajan dentro de client_auth (además del nivel superior).
+  const engine =
+    (clientAuth?.engine as "chat" | "files" | "agent" | "multimodal" | undefined) ||
+    (data.engine as "chat" | "files" | "agent" | "multimodal" | undefined) ||
+    "chat";
+  const clientDirect = Boolean(clientAuth?.client_direct ?? data.client_direct);
   const providers = new Map(providerList(cfg).map((p) => [p.id, p]));
   const hasClientCustom = Boolean(clientAuth && clientAuth.base);
   // Ollama is a built-in local provider that doesn't need a custom record
