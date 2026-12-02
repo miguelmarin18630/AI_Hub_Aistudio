@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 01/12/2026 · versión de la app **1.14.8** · commit **1adc95e**
+> Última actualización: 03/12/2026 · versión de la app **1.14.11** · commit **pendiente**
 
 ---
 
@@ -398,3 +398,33 @@ sudo systemctl start ai-hub-web
 | `Iniciar_Ollama.bat` | Arranca Ollama en el PC sin Vulkan |
 | `Subir_A_GitHub.bat` / `Actualizar_Desde_GitHub.bat` | Sincronización con GitHub |
 | `MEMORIA_DESPLIEGUE.md` | Este documento |
+
+---
+
+## 11. Novedades recientes (1.14.9 → 1.14.11)
+
+- **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
+  «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
+  sin pasar por el servidor. El servidor responde `{direct:true, base_url}` cuando
+  `client_direct` está activo y la base es local.
+- **1.14.10** — Corregido el error `Unexpected token 'd', "data: {...}" is not valid JSON`:
+  el cliente ya no hace `res.json()` sobre respuestas `text/event-stream`. El modo directo
+  usa el endpoint compatible OpenAI `/v1/chat/completions`.
+- **1.14.11** — Corregido que `normalizeVault` descartaba `engine` y `client_direct` al
+  recargar/sincronizar (la llamada directa se perdía). El formulario de edición de proveedor
+  ahora indica «Clave guardada» cuando existe y solo borra la clave si se marca
+  explícitamente «Borrar la clave guardada»; guardar con el campo vacío conserva la clave.
+  Se limpian además los `.tmp` huérfanos de escrituras antiguas de la bóveda.
+
+### Modo directo (Ollama del PC)
+
+1. En el PC, permitir el origen de la web y reiniciar Ollama:
+   ```bat
+   setx OLLAMA_ORIGINS https://aistudio.marinweb.org
+   ```
+   (o `*` para pruebas). Cerrar Ollama de la bandeja y volver a abrirlo.
+2. En AI Hub → Ajustes → proveedor Ollama → marcar **Llamada directa** y guardar.
+3. El navegador llama a `http://127.0.0.1:11434/v1/chat/completions`. Chrome trata
+   `127.0.0.1` como origen de confianza, así que no hay bloqueo de contenido mixto.
+4. Si falla, revisar que Ollama escuche en `127.0.0.1:11434` y que `OLLAMA_ORIGINS`
+   incluya el dominio exacto (con `https://`).

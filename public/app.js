@@ -96,6 +96,8 @@ function normalizeVault(raw) {
         all_free: Boolean(item.all_free),
         only_free: Boolean(item.only_free),
         tpm: Number(item.tpm) > 0 ? Math.floor(Number(item.tpm)) : null,
+        engine: ["chat", "files", "agent", "multimodal"].includes(item.engine) ? item.engine : "chat",
+        client_direct: Boolean(item.client_direct),
       }));
   }
   if (raw.models_by_provider && typeof raw.models_by_provider === "object" && !Array.isArray(raw.models_by_provider)) {
@@ -4618,8 +4620,9 @@ async function openEditProvider(id) {
       <div class="modal-row">
         <input id="edit-name" name="aihub_edit_provider_name" type="text" value="${esc(provider.name)}" placeholder="Nombre" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
         <input id="edit-base" name="aihub_edit_provider_endpoint" type="text" value="${esc(provider.base)}" placeholder="URL base" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
-        <input id="edit-key" name="aihub_edit_provider_token" type="password" placeholder="Nueva clave (vacío = no cambiar)" autocomplete="new-password" readonly data-lpignore="true" data-1p-ignore="true">
+        <input id="edit-key" name="aihub_edit_provider_token" type="password" placeholder="${provider.key ? "Clave guardada · escribe una nueva para cambiarla" : "Pega aquí la clave"}" autocomplete="new-password" readonly data-lpignore="true" data-1p-ignore="true">
       </div>
+      ${provider.key ? `<div class="modal-row"><label class="check"><input type="checkbox" id="edit-clear-key"> Borrar la clave guardada</label></div>` : ""}
       <div class="modal-row">
         <input id="edit-tpm" type="number" min="0" step="500" value="${provider.tpm ? provider.tpm : ""}" placeholder="Tokens por minuto (TPM) de tu plan · vacío = automático" autocomplete="off">
         <label class="check"><input type="checkbox" id="edit-direct" ${provider.client_direct ? "checked" : ""}> Llamada directa (navegador → Ollama-PC)</label>
@@ -4653,14 +4656,17 @@ async function openEditProvider(id) {
   document.querySelector("#btn-save-provider").addEventListener("click", async () => {
     const name = document.querySelector("#edit-name").value.trim();
     const base = document.querySelector("#edit-base").value.trim().replace(/\/+$/, "");
-    const key = document.querySelector("#edit-key").value.trim();
+    const key = document.querySelector("#edit-key")?.value.trim() || "";
+    const clearKey = Boolean(document.querySelector("#edit-clear-key")?.checked);
     if (!/^https?:\/\//.test(base)) {
       toast("La URL debe empezar por http:// o https://", "error");
       return;
     }
     if (name) provider.name = name;
     provider.base = base;
-    if (key) provider.key = key;
+    // Vacío = conservar la clave actual. Solo se borra si se marca la casilla explícita.
+    if (clearKey) provider.key = "";
+    else if (key) provider.key = key;
     provider.engine = document.querySelector("#edit-engine") ? document.querySelector("#edit-engine").value : "chat";
     provider.client_direct = Boolean(document.querySelector("#edit-direct")?.checked);
     const cats = [
