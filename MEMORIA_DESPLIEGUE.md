@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 03/12/2026 · versión de la app **1.14.12** · commit **pendiente**
+> Última actualización: 03/12/2026 · versión de la app **1.14.13** · commit **pendiente**
 
 ---
 
@@ -401,7 +401,7 @@ sudo systemctl start ai-hub-web
 
 ---
 
-## 11. Novedades recientes (1.14.9 → 1.14.11)
+## 11. Novedades recientes (1.14.9 → 1.14.13)
 
 - **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
   «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
@@ -420,6 +420,15 @@ sudo systemctl start ai-hub-web
   ofrecen modelos realmente instalados y se evita el error
   `model '...' not found`. Si el modelo elegido desaparece, la app elige otro
   automáticamente. Mensaje de error 404 más claro con el `ollama pull` sugerido.
+- **1.14.13** — **Motores reales por proveedor**: el motor ya no es solo una etiqueta.
+  - `files`: el modelo usa únicamente `list_files` y `read_file` (solo lectura del proyecto).
+  - `agent`: activa las herramientas de lectura/escritura sin depender del check manual.
+  - `multimodal`: desactiva las herramientas y prioriza adjuntos de imagen.
+  - `chat`: mantiene el comportamiento anterior (check «Acceso a archivos» manual).
+  El servidor filtra las herramientas permitidas por motor, de modo que `files` no puede
+  escribir aunque el modelo lo intente. La UI ajusta los botones de adjuntar, el check de
+  proyecto y el texto de ayuda según el motor; con llamada directa no hay acceso a proyectos.
+  En Ajustes, cada proveedor muestra su motor y si es «directo».
 
 ### Modo directo (Ollama del PC)
 

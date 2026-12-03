@@ -1748,7 +1748,15 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
   const tpmOverride = clientAuth?.tpm && clientAuth.tpm > 0 ? clientAuth.tpm : null;
   const effectiveTpm = tpmOverride || tpm;
 
-  const systemPrompt = root && useTools ? agent.systemPrompt(root) : chat.DEFAULT_SYSTEM_PROMPT;
+  // El motor decide el comportamiento: "agent" fuerza herramientas, "files" solo
+  // lectura y "multimodal" las desactiva. "chat" mantiene el check manual de siempre.
+  const toolsEnabled =
+    Boolean(root) &&
+    (engine === "agent" || engine === "files" || (engine !== "multimodal" && useTools));
+  const toolDefs = engine === "files" ? agent.READ_ONLY_TOOLS : agent.TOOLS;
+  const systemPrompt = toolsEnabled
+    ? agent.systemPrompt(root as string, engine === "files")
+    : chat.DEFAULT_SYSTEM_PROMPT;
   const built = chat.buildMessages(messages, { limit, systemPrompt, tpm: effectiveTpm });
 
   res.status(200);
@@ -1810,7 +1818,16 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
     }
   };
 
+  const allowedTools = new Set(
+    toolDefs.map((tool) => String((tool.function && tool.function.name) || ""))
+  );
   const runTool = (name: string, args: Record<string, unknown>, projectDir: string): string => {
+    if (!allowedTools.has(name)) {
+      // Blindaje: aunque el modelo invente una herramienta, el motor "files" solo lee.
+      const msg = `Herramienta no permitida por este motor: ${name}`;
+      sendEvent({ type: "tool", status: "error", name, detail: msg });
+      return `Error: ${msg}`;
+    }
     sendEvent({ type: "tool", status: "run", name, detail: agent.describeTool(name, args) });
     try {
       const [result, log] = agent.executeTool(name, args, projectDir);
@@ -1832,11 +1849,11 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
 
     if (isOllama) {
       const ollamaBase = resolvedBase || undefined;
-      if (root && useTools) {
+      if (toolsEnabled && root) {
         const msgs = [...built.messages];
         let finished = false;
         for (let round = 0; round < TOOL_ROUNDS; round++) {
-          const response = await api.chatOllamaTools(uid, chat.toOllamaMessages(msgs), agent.TOOLS, ollamaBase);
+          const response = await api.chatOllamaTools(uid, chat.toOllamaMessages(msgs), toolDefs, ollamaBase);
           addUsageTotals(usageTotal, (response.usage || {}) as Record<string, unknown>);
           const choices = Array.isArray(response.choices) ? response.choices : [{}];
           const message = ((choices[0] as Record<string, unknown>)?.message || {}) as Record<
@@ -1911,11 +1928,11 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
       if (!key && !isLocalBase) {
         throw new api.ApiError("Falta la clave de este proveedor. Añádela en Ajustes.");
       }
-      if (root && useTools) {
+      if (toolsEnabled && root) {
         const msgs = [...built.messages];
         let finished = false;
         for (let round = 0; round < TOOL_ROUNDS; round++) {
-          const response = await api.chatTools(key, uid, msgs, agent.TOOLS, base);
+          const response = await api.chatTools(key, uid, msgs, toolDefs, base);
           addUsageTotals(usageTotal, (response.usage || {}) as Record<string, unknown>);
           const choices = Array.isArray(response.choices) ? response.choices : [{}];
           const message = ((choices[0] as Record<string, unknown>)?.message || {}) as Record<

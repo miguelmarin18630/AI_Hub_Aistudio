@@ -90,6 +90,12 @@ export const TOOLS = [
   },
 ];
 
+/** Subconjunto de solo lectura para el motor "files". */
+export const READ_ONLY_TOOLS = TOOLS.filter((tool) => {
+  const name = tool.function && tool.function.name;
+  return name === "list_files" || name === "read_file";
+});
+
 export class ToolError extends Error {
   constructor(message: string) {
     super(message);
@@ -305,7 +311,16 @@ export function describeTool(name: string, args: Record<string, unknown>): strin
   return p;
 }
 
-export function systemPrompt(root: string): string {
+export function systemPrompt(root: string, readOnly = false): string {
+  if (readOnly) {
+    return (
+      `Eres un asistente que responde usando el proyecto ubicado en ${root}.\n` +
+      "Solo puedes LEER archivos con las herramientas list_files y read_file. " +
+      "No puedes crear, modificar ni borrar archivos.\n" +
+      "Lee los archivos necesarios antes de responder y cita las rutas que uses. " +
+      "Responde en el mismo idioma que el usuario."
+    );
+  }
   return (
     `Eres un asistente de programación que trabaja dentro del proyecto ubicado en ${root}.\n` +
     "Puedes listar, leer, crear y modificar archivos con las herramientas disponibles. " +

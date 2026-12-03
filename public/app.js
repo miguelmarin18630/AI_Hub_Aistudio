@@ -38,6 +38,7 @@ const state = {
   collapsedProviders: new Set(),
   collapsedGroups: new Set(),
   selected: null,
+  toolsPreference: false,
   project: "",
   messages: [],
   attachments: [],
@@ -541,6 +542,19 @@ function getClientAuth(providerId) {
     return key ? { api_key: key, base: "https://openrouter.ai/api/v1", engine: "chat", client_direct: false } : null;
   }
   return null;
+}
+
+const ENGINE_LABELS = { chat: "Chat", files: "Archivos", agent: "Agente", multimodal: "Multimodal" };
+
+function providerEngine(providerId) {
+  const rec = ((state.vault && state.vault.custom_providers) || []).find((p) => p.id === providerId);
+  const engine = rec && rec.engine;
+  return ["chat", "files", "agent", "multimodal"].includes(engine) ? engine : "chat";
+}
+
+function providerIsDirect(providerId) {
+  const rec = ((state.vault && state.vault.custom_providers) || []).find((p) => p.id === providerId);
+  return Boolean(rec && rec.client_direct && isLocalDirectBase(rec.base));
 }
 
 function uniqueCustomProviderId(presetId) {
@@ -1336,6 +1350,9 @@ function bindEvents() {
   $("btn-send").addEventListener("click", () => sendChat());
   $("btn-attach")?.addEventListener("click", () => $("file-input").click());
   $("btn-attach-image")?.addEventListener("click", () => $("image-input").click());
+  $("use-tools")?.addEventListener("change", (event) => {
+    if (!event.target.disabled) state.toolsPreference = Boolean(event.target.checked);
+  });
   $("file-input")?.addEventListener("change", async (event) => {
     const input = event.target;
     await addAttachments(input.files, "file");
@@ -1648,6 +1665,7 @@ async function loadCatalog() {
       if (first) selectModel(first, false);
     }
   }
+  applyEngineUi();
 }
 
 /** ¿La base apunta al propio equipo (Ollama del PC)? */
@@ -1815,6 +1833,7 @@ async function refreshCatalog(showOverlay, onlyProviders = null, silent = false)
 
     renderProviders();
     renderModels();
+    applyEngineUi();
     const keys = Object.keys(errors);
     if (!silent) {
       if (keys.length) {
@@ -2345,6 +2364,58 @@ function renderModels() {
   root.appendChild(frag);
 }
 
+/** Ajusta el compositor al motor del proveedor seleccionado. */
+function applyEngineUi() {
+  const model = state.selected;
+  const engine = model ? providerEngine(model.provider) : "chat";
+  const direct = model ? providerIsDirect(model.provider) : false;
+
+  const fileBtn = $("btn-attach");
+  const imageBtn = $("btn-attach-image");
+  const toolsLabel = $("tools-label");
+  const toolsInput = $("use-tools");
+  const hint = $("attach-hint");
+
+  if (fileBtn) fileBtn.hidden = engine === "multimodal";
+  if (imageBtn) imageBtn.hidden = engine === "files" || engine === "agent";
+
+  if (toolsLabel && toolsInput) {
+    const span = toolsLabel.querySelector("span");
+    if (engine === "multimodal") {
+      toolsLabel.hidden = true;
+      toolsInput.checked = false;
+      toolsInput.disabled = true;
+    } else {
+      toolsLabel.hidden = false;
+      const locked = engine === "agent" || engine === "files";
+      toolsInput.disabled = locked;
+      if (locked) {
+        toolsInput.checked = !direct;
+        if (span) {
+          span.textContent =
+            engine === "files" ? "Leer archivos del proyecto (solo lectura)" : "Acceso a archivos del proyecto";
+        }
+        toolsLabel.title = direct
+          ? "Con llamada directa no hay acceso a los proyectos del servidor."
+          : engine === "files"
+            ? "Motor Archivos: solo lectura del proyecto."
+            : "Motor Agente: puede leer y escribir en el proyecto.";
+      } else {
+        toolsInput.checked = Boolean(state.toolsPreference);
+        if (span) span.textContent = "Acceso a archivos del proyecto";
+        toolsLabel.title = "El modelo podrá leer y escribir en tu proyecto";
+      }
+    }
+  }
+
+  if (hint) {
+    if (!model || engine === "chat") hint.textContent = "Texto, código o imágenes · no hace falta abrir un proyecto";
+    else if (engine === "multimodal") hint.textContent = "Motor multimodal · adjunta imágenes para analizarlas";
+    else if (engine === "files") hint.textContent = "Motor Archivos · adjunta texto o activa un proyecto para leerlo";
+    else if (engine === "agent") hint.textContent = "Motor Agente · lee y escribe en el proyecto activo";
+  }
+}
+
 function selectModel(model, collapseOnMobile = true) {
   state.selected = model;
   const grp = modelGroupId(model);
@@ -2365,6 +2436,7 @@ function selectModel(model, collapseOnMobile = true) {
   const toolsBox = $("tools-label");
   if (model.category !== "code") toolsBox.style.opacity = "0.45";
   else toolsBox.style.opacity = "1";
+  applyEngineUi();
   if (collapseOnMobile && isPhone()) {
     $("layout").classList.add("collapsed");
     updateBackdrop();
@@ -3491,12 +3563,21 @@ function attachmentSummary(text, list = state.attachments) {
 async function sendChat(retryCtx = null) {
   if (state.busy) return;
   const model = state.selected;
+  const engine = model ? providerEngine(model.provider) : "chat";
+  const direct = model ? providerIsDirect(model.provider) : false;
   const isRetry = Boolean(retryCtx);
   const text = isRetry ? retryCtx.text : $("prompt").value.trim();
   const pending = isRetry ? [] : (state.attachments || []).slice();
   if (!model) { toast("Elige un modelo primero.", "error"); return; }
   if (!text && !pending.length) return;
   if (!isRetry) {
+    if ((engine === "files" || engine === "agent") && pending.some((item) => item.kind === "image")) {
+      for (let i = pending.length - 1; i >= 0; i--) {
+        if (pending[i].kind === "image") pending.splice(i, 1);
+      }
+      toast("El motor Archivos/Agente trabaja con texto, no con imágenes.", "error");
+      if (!text && !pending.length) return;
+    }
     const images = pending.filter((item) => item.kind === "image");
     if (images.length && !modelSeesImages(model)) {
       toast(`${model.name} no admite imágenes. Elige un modelo de la pestaña Visión.`, "error");
@@ -3535,7 +3616,14 @@ async function sendChat(retryCtx = null) {
       model_context: model.context || null,
       client_auth: getClientAuth(model.provider),
       project: project,
-      use_tools: $("use-tools").checked && !!project,
+      use_tools:
+        (engine === "agent" || engine === "files"
+          ? true
+          : engine === "multimodal"
+            ? false
+            : $("use-tools").checked) &&
+        !!project &&
+        !direct,
       messages: state.messages,
     };
     const res = await fetch("/api/chat", {
@@ -4186,7 +4274,7 @@ async function openSettings(tab = "main") {
     const isOr = String(item.base || "").toLowerCase().includes("openrouter.ai");
     return `
     <tr>
-      <td><span style="color:${esc(item.color)}">${esc(item.glyph)}</span> ${esc(item.name)}</td>
+      <td><span style="color:${esc(item.color)}">${esc(item.glyph)}</span> ${esc(item.name)}${item.client_direct ? ' <span class="tag">directo</span>' : ""} <span class="tag">${esc(ENGINE_LABELS[item.engine] || "Chat")}</span></td>
       <td>${esc(item.base)}</td>
       <td>${item.key ? "guardada en tu disco" : "sin clave"}</td>
       <td class="user-actions">
@@ -4287,12 +4375,13 @@ async function openSettings(tab = "main") {
       <div class="modal-row">
         <label class="select"><span>Motor</span>
           <select id="custom-engine">
-            <option value="chat" ${("chat") ? "selected" : ""}>Chat puro</option>
-            <option value="files" ${("files") ? "selected" : ""}>Chat + Archivos</option>
-            <option value="agent" ${("agent") ? "selected" : ""}>Agente (shell + tools)</option>
-            <option value="multimodal" ${("multimodal") ? "selected" : ""}>Multimodal (imágenes/vídeo)</option>
+            <option value="chat" selected>Chat puro</option>
+            <option value="files">Chat + Archivos</option>
+            <option value="agent">Agente (shell + tools)</option>
+            <option value="multimodal">Multimodal (imágenes/vídeo)</option>
           </select>
         </label>
+        <small class="usage-dim">Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="only-free" checked> Solo los modelos que sean gratuitos</label>
@@ -4789,6 +4878,7 @@ async function openEditProvider(id) {
             <option value="multimodal" ${provider.engine === "multimodal" ? "selected" : ""}>Multimodal (imágenes/vídeo)</option>
           </select>
         </label>
+        <small class="usage-dim">Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="edit-only-free" ${provider.only_free ? "checked" : ""}> Solo los modelos que sean gratuitos</label>
