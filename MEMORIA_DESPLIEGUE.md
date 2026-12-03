@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 03/12/2026 · versión de la app **1.14.15** · commit **pendiente**
+> Última actualización: 03/12/2026 · versión de la app **1.14.16** · commit **c583596**
 
 ---
 
@@ -401,7 +401,7 @@ sudo systemctl start ai-hub-web
 
 ---
 
-## 11. Novedades recientes (1.14.9 → 1.14.15)
+## 11. Novedades recientes (1.14.9 → 1.14.16)
 
 - **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
   «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
@@ -450,6 +450,9 @@ sudo systemctl start ai-hub-web
   - El agente de carpeta hace varias peticiones por respuesta, así que los modelos
     gratuitos con poco límite pueden agotarse a la primera. Probado con Groq
     `openai/gpt-oss-120b` (gratis y con soporte de herramientas).
+- **1.14.16** — Orden visual del agente de carpeta: las líneas de herramientas
+  (`list_files`, `read_file`, …) se muestran **antes** de la respuesta. Antes la
+  burbuja del asistente se creaba primero y el registro quedaba debajo.
 
 ### Modo directo (Ollama del PC)
 
