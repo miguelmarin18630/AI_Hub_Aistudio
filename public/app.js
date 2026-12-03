@@ -3727,6 +3727,9 @@ async function sendChat(retryCtx = null) {
           } else if (event.type === "system") {
             addMessage("system", event.message);
           } else if (event.type === "done") {
+            // Las líneas de herramientas se añaden después de la burbuja; al
+            // terminar, bajamos la respuesta para que se lea tools → respuesta.
+            $("messages").appendChild(assistant);
             const localStats = recordLocalUsage(model.provider, model.uid, event.usage || {});
             const uText = describeLocalUsage(localStats);
             $("chat-status").textContent = `Listo en ${event.elapsed}s · ${uText}`;
@@ -4105,6 +4108,10 @@ async function runLocalProjectChat(model, engine, direct, assistant, body) {
   actions.className = "msg-copy-inline";
   actions.innerHTML = `<button type="button" class="msg-copy-btn" data-copy-msg title="Copiar respuesta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
   body.appendChild(actions);
+  // Las herramientas se registraron después de esta burbuja: la bajamos al
+  // final para que el orden sea «herramientas → respuesta».
+  $("messages").appendChild(assistant);
+  $("messages").scrollTop = $("messages").scrollHeight;
   $("chat-status").textContent = `Listo · 🖥 ${project.name}`;
   await loadFiles();
   return answer;
