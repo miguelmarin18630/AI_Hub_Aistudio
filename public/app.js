@@ -3333,6 +3333,23 @@ function isQuotaOrLimitError(message) {
   );
 }
 
+/** Los «free» de OpenCode solo valen dentro de su app; su API los rechaza. */
+function isOpenCodeFreeRestriction(message) {
+  return /free models work in opencode|subscribe to opencode go|opencode\.ai\/go/i.test(String(message || ""));
+}
+
+/**
+ * Límites que no se arreglan cambiando de modelo del mismo proveedor:
+ * cuenta sin saldo o modelos gratis restringidos a la app del proveedor.
+ */
+function isTerminalProviderLimit(message) {
+  const low = String(message || "").toLowerCase();
+  return (
+    isOpenCodeFreeRestriction(low) ||
+    /insufficient_quota|billing hard limit|no credits|credit balance|saldo agotado|cuenta sin saldo/.test(low)
+  );
+}
+
 function findNextFreeModel(providerId, excludeUids = []) {
   const excluded = new Set(excludeUids);
   const candidates = state.models.filter(
@@ -3595,6 +3612,7 @@ async function sendChat(retryCtx = null) {
   const model = state.selected;
   const engine = model ? providerEngine(model.provider) : "chat";
   const direct = model ? providerIsDirect(model.provider) : false;
+  const localAgent = Boolean(state.localProject && (engine === "agent" || engine === "files"));
   const isRetry = Boolean(retryCtx);
   const text = isRetry ? retryCtx.text : $("prompt").value.trim();
   const pending = isRetry ? [] : (state.attachments || []).slice();
@@ -3639,7 +3657,7 @@ async function sendChat(retryCtx = null) {
   try {
     // Carpetas del PC: el modelo pide herramientas y el navegador las ejecuta
     // contra el disco local (nada de esto pasa por los proyectos del servidor).
-    if (state.localProject && (engine === "agent" || engine === "files")) {
+    if (localAgent) {
       await runLocalProjectChat(model, engine, direct, assistant, body);
       return;
     }
@@ -3743,7 +3761,10 @@ async function sendChat(retryCtx = null) {
       if (!answer.trim()) assistant.remove();
       const errMsg = exc.message || "Error inesperado.";
       const autoEnabled = Boolean($("auto-switch-free") ? $("auto-switch-free").checked : state.autoSwitchFree);
-      if (!answer.trim() && autoEnabled && isQuotaOrLimitError(errMsg) && attempts < 3) {
+      const terminal = isTerminalProviderLimit(errMsg);
+      // En el agente de carpeta hay varias peticiones por respuesta: cambiar de
+      // modelo en cadena solo multiplica los 429. Mejor parar y explicarlo.
+      if (!answer.trim() && autoEnabled && !terminal && !localAgent && isQuotaOrLimitError(errMsg) && attempts < 3) {
         const nextModel = findNextFreeModel(model.provider, tried);
         if (nextModel) {
           addMessage(
@@ -3762,6 +3783,24 @@ async function sendChat(retryCtx = null) {
         addMessage(
           "system",
           `⚠ ${model.name} alcanzó el límite y no quedan más modelos gratuitos en ${model.provider_name}.`
+        );
+      }
+      if (isOpenCodeFreeRestriction(errMsg)) {
+        addMessage(
+          "system",
+          "Los modelos «free» de OpenCode solo funcionan dentro de la app de OpenCode; por API responden 429. " +
+            "Para el agente de carpeta elige un modelo de pago de OpenCode o un proveedor como OpenRouter, Groq, DeepSeek u Ollama."
+        );
+      } else if (terminal) {
+        addMessage(
+          "system",
+          "El proveedor rechaza la petición por saldo o límite de cuenta. Revisa el plan o la clave en Ajustes."
+        );
+      } else if (localAgent && isQuotaOrLimitError(errMsg)) {
+        addMessage(
+          "system",
+          "El agente de carpeta hace varias peticiones por respuesta, así que un modelo gratuito puede agotar su límite enseguida. " +
+            "Espera un poco o cambia a otro modelo/proveedor."
         );
       }
       addMessage("error", errMsg);
@@ -5492,6 +5531,9 @@ async function openEditProvider(id) {
           </select>
         </label>
         <small class="usage-dim">Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
+        ${String(provider.base || "").includes("opencode.ai/zen")
+          ? '<p class="hint">Los modelos «free» de OpenCode solo funcionan dentro de la app de OpenCode; por API responden 429. Usa un modelo de pago o otro proveedor.</p>'
+          : ""}
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="edit-only-free" ${provider.only_free ? "checked" : ""}> Solo los modelos que sean gratuitos</label>

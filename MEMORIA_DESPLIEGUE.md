@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 03/12/2026 · versión de la app **1.14.14** · commit **pendiente**
+> Última actualización: 03/12/2026 · versión de la app **1.14.15** · commit **pendiente**
 
 ---
 
@@ -401,7 +401,7 @@ sudo systemctl start ai-hub-web
 
 ---
 
-## 11. Novedades recientes (1.14.9 → 1.14.14)
+## 11. Novedades recientes (1.14.9 → 1.14.15)
 
 - **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
   «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
@@ -440,6 +440,16 @@ sudo systemctl start ai-hub-web
     resultado; el servidor nunca toca el disco del usuario.
   - Con Ollama en llamada directa el bucle también funciona (endpoint compatible OpenAI).
   - El motor `chat` no usa la carpeta: hay que elegir `Archivos` o `Agente`.
+- **1.14.15** — El agente de carpeta ya no encadena modelos cuando el proveedor
+  rechaza la petición por un límite de cuenta:
+  - Detecta la restricción de OpenCode («Free models work in OpenCode»): sus modelos
+    `free` solo valen dentro de su app y por API responden 429. Se muestra un aviso
+    claro en vez de cambiar de modelo tres veces.
+  - Detecta saldo/cuota de cuenta (`insufficient_quota`, sin saldo) como límite
+    definitivo y no reintenta con otro modelo del mismo proveedor.
+  - El agente de carpeta hace varias peticiones por respuesta, así que los modelos
+    gratuitos con poco límite pueden agotarse a la primera. Probado con Groq
+    `openai/gpt-oss-120b` (gratis y con soporte de herramientas).
 
 ### Modo directo (Ollama del PC)
 
