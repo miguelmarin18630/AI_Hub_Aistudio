@@ -40,6 +40,8 @@ const state = {
   selected: null,
   toolsPreference: false,
   project: "",
+  localProject: null,
+  localProjects: [],
   messages: [],
   attachments: [],
   history: [],
@@ -59,9 +61,10 @@ const state = {
 /* ------------------------------------------------------------------ almacén local en disco duro */
 
 const VAULT_DB_NAME = "aihub-local-vault";
-const VAULT_DB_VERSION = 1;
+const VAULT_DB_VERSION = 2;
 const VAULT_STORE = "vaults";
 const HANDLE_STORE = "handles";
+const LOCAL_PROJECTS_STORE = "local_projects";
 
 function defaultVault() {
   return {
@@ -195,6 +198,7 @@ function openVaultDB() {
       const db = req.result;
       if (!db.objectStoreNames.contains(VAULT_STORE)) db.createObjectStore(VAULT_STORE);
       if (!db.objectStoreNames.contains(HANDLE_STORE)) db.createObjectStore(HANDLE_STORE);
+      if (!db.objectStoreNames.contains(LOCAL_PROJECTS_STORE)) db.createObjectStore(LOCAL_PROJECTS_STORE);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error("No se pudo abrir IndexedDB"));
@@ -228,6 +232,16 @@ async function idbDelete(storeName, key) {
     tx.objectStore(storeName).delete(key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function idbGetAll(storeName) {
+  const db = await openVaultDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, "readonly");
+    const req = tx.objectStore(storeName).getAll();
+    req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+    req.onerror = () => reject(req.error);
   });
 }
 
@@ -1172,7 +1186,9 @@ async function startApp() {
   } else if (savedProject && (state.projects || []).some((item) => item.id === savedProject)) {
     state.project = savedProject;
   }
+  await restoreLocalProject();
   renderProjectChip();
+  applyEngineUi();
   await loadFiles();
   await loadHistory();
   if (isPhone()) {
@@ -2369,6 +2385,7 @@ function applyEngineUi() {
   const model = state.selected;
   const engine = model ? providerEngine(model.provider) : "chat";
   const direct = model ? providerIsDirect(model.provider) : false;
+  const local = Boolean(state.localProject);
 
   const fileBtn = $("btn-attach");
   const imageBtn = $("btn-attach-image");
@@ -2390,16 +2407,18 @@ function applyEngineUi() {
       const locked = engine === "agent" || engine === "files";
       toolsInput.disabled = locked;
       if (locked) {
-        toolsInput.checked = !direct;
+        toolsInput.checked = local ? true : !direct;
         if (span) {
           span.textContent =
-            engine === "files" ? "Leer archivos del proyecto (solo lectura)" : "Acceso a archivos del proyecto";
+            engine === "files" ? "Leer archivos (solo lectura)" : "Leer y escribir archivos";
         }
-        toolsLabel.title = direct
-          ? "Con llamada directa no hay acceso a los proyectos del servidor."
-          : engine === "files"
-            ? "Motor Archivos: solo lectura del proyecto."
-            : "Motor Agente: puede leer y escribir en el proyecto.";
+        toolsLabel.title = local
+          ? "La carpeta es de tu PC: las herramientas se ejecutan en el navegador, no en el servidor."
+          : direct
+            ? "Con llamada directa no hay acceso a los proyectos del servidor."
+            : engine === "files"
+              ? "Motor Archivos: solo lectura del proyecto."
+              : "Motor Agente: puede leer y escribir en el proyecto.";
       } else {
         toolsInput.checked = Boolean(state.toolsPreference);
         if (span) span.textContent = "Acceso a archivos del proyecto";
@@ -2409,10 +2428,21 @@ function applyEngineUi() {
   }
 
   if (hint) {
-    if (!model || engine === "chat") hint.textContent = "Texto, código o imágenes · no hace falta abrir un proyecto";
-    else if (engine === "multimodal") hint.textContent = "Motor multimodal · adjunta imágenes para analizarlas";
-    else if (engine === "files") hint.textContent = "Motor Archivos · adjunta texto o activa un proyecto para leerlo";
-    else if (engine === "agent") hint.textContent = "Motor Agente · lee y escribe en el proyecto activo";
+    if (local && engine === "chat") {
+      hint.textContent = "🖥 Carpeta del PC · cambia el motor a Archivos o Agente para que el modelo la use";
+    } else if (local && engine === "files") {
+      hint.textContent = "🖥 Carpeta del PC · el modelo puede leer (solo lectura)";
+    } else if (local && engine === "agent") {
+      hint.textContent = "🖥 Carpeta del PC · el modelo puede leer y escribir en tu disco";
+    } else if (!model || engine === "chat") {
+      hint.textContent = "Texto, código o imágenes · no hace falta abrir un proyecto";
+    } else if (engine === "multimodal") {
+      hint.textContent = "Motor multimodal · adjunta imágenes para analizarlas";
+    } else if (engine === "files") {
+      hint.textContent = "Motor Archivos · adjunta texto o activa un proyecto para leerlo";
+    } else if (engine === "agent") {
+      hint.textContent = "Motor Agente · lee y escribe en el proyecto activo";
+    }
   }
 }
 
@@ -3607,6 +3637,12 @@ async function sendChat(retryCtx = null) {
   $("chat-status").textContent = isRetry ? `Reintentando con ${model.name}…` : "Pensando…";
 
   try {
+    // Carpetas del PC: el modelo pide herramientas y el navegador las ejecuta
+    // contra el disco local (nada de esto pasa por los proyectos del servidor).
+    if (state.localProject && (engine === "agent" || engine === "files")) {
+      await runLocalProjectChat(model, engine, direct, assistant, body);
+      return;
+    }
     const project = state.project;
     const payload = {
       stateless: true,
@@ -3841,6 +3877,200 @@ async function runDirectChat(base, model, payload, assistant, body) {
   }
 }
 
+/* ------------------------------------------ agente local sobre una carpeta del PC */
+
+function messageText(content) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => part && part.type === "text")
+      .map((part) => String(part.text || ""))
+      .join("\n");
+  }
+  return "";
+}
+
+/** Una ronda del modelo con herramientas (sin streaming). */
+async function localProviderStep(model, direct, engine, messages, tools) {
+  const auth = getClientAuth(model.provider) || {};
+  if (direct) {
+    const endpoint = openAiBaseUrl(auth.base) + "/chat/completions";
+    let res;
+    try {
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: model.uid, messages, tools, stream: false }),
+        signal: state.controller.signal,
+      });
+    } catch (err) {
+      if (err.name === "AbortError") throw err;
+      throw new Error(
+        `No se pudo conectar con Ollama en ${auth.base}. Revisa que esté encendido y que acepte este origen.`
+      );
+    }
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      let detail = txt.slice(0, 200);
+      try {
+        const parsed = JSON.parse(txt);
+        if (parsed && parsed.error && parsed.error.message) detail = parsed.error.message;
+      } catch { /* no es JSON */ }
+      throw new Error(`Ollama directo (HTTP ${res.status}): ${detail || "sin detalle"}`);
+    }
+    const data = await res.json().catch(() => ({}));
+    const message = (data.choices && data.choices[0] && data.choices[0].message) || {};
+    return {
+      content: messageText(message.content),
+      tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+    };
+  }
+  const res = await fetch("/api/chat/tool-step", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: model.provider,
+      uid: model.uid,
+      client_auth: auth,
+      engine,
+      messages,
+    }),
+    signal: state.controller.signal,
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Error ${res.status} al consultar el modelo.`);
+  }
+  const data = await res.json().catch(() => ({}));
+  recordLocalUsage(model.provider, model.uid, {
+    requests: 1,
+    prompt: Number((data.usage && data.usage.prompt_tokens) || 0),
+    completion: Number((data.usage && data.usage.completion_tokens) || 0),
+    cost: Number((data.usage && data.usage.cost) || 0),
+  });
+  const message = data.message || {};
+  return {
+    content: messageText(message.content),
+    tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+  };
+}
+
+/**
+ * Bucle de agente sobre la carpeta del PC: el modelo pide herramientas y el
+ * navegador las ejecuta contra el FileSystemDirectoryHandle. Nada se sube al
+ * servidor; solo viajan los mensajes de texto y los resultados de las tools.
+ */
+async function runLocalProjectChat(model, engine, direct, assistant, body) {
+  const project = state.localProject;
+  if (!project) throw new Error("No hay ninguna carpeta del PC seleccionada.");
+  if (!(await localPermission(project.handle, "readwrite", true))) {
+    throw new Error("Permiso denegado. Abre «Proyectos» y pulsa «Usar» en la carpeta para autorizarla.");
+  }
+  const readOnly = engine === "files";
+  const tools = readOnly ? LOCAL_READ_TOOLS : LOCAL_TOOL_DEFS;
+  const allowed = new Set(tools.map((tool) => tool.function.name));
+  const systemPrompt =
+    `Eres un asistente que trabaja sobre una carpeta del PC del usuario llamada "${project.name}".\n` +
+    'Usa rutas relativas con separador "/" y no inventes archivos: usa list_files y read_file antes de responder.\n' +
+    (readOnly
+      ? "Solo puedes LEER (list_files, read_file). No puedes crear, modificar ni borrar archivos.\n"
+      : "Puedes crear y modificar archivos con write_file y replace_in_file.\n") +
+    "Responde en el mismo idioma que el usuario y cita las rutas que uses.";
+
+  const history = (state.messages || [])
+    .slice(-20)
+    .map((msg) => ({
+      role: msg.role === "assistant" ? "assistant" : "user",
+      content: messageText(msg.content),
+    }))
+    .filter((msg) => msg.content.trim());
+  const messages = [{ role: "system", content: systemPrompt }, ...history];
+  // No volcar más texto del que cabe en la ventana del modelo (los pequeños
+  // suelen tener 4K de contexto y un archivo de 20K caracteres no cabría).
+  const contextWindow = Number(model.context) > 0 ? Number(model.context) : 8192;
+  const readLimit = Math.max(4000, Math.min(LOCAL_MAX_READ, Math.floor(contextWindow * 1.5)));
+  const cursor = `<span class="cursor"></span>`;
+  let answer = "";
+  let finished = false;
+
+  for (let round = 0; round < 8 && !finished; round++) {
+    $("chat-status").textContent = `🖥 ${project.name} · paso ${round + 1}…`;
+    const message = await localProviderStep(model, direct, engine, messages, tools);
+    const content = String(message.content || "").trim();
+    const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+
+    if (content) {
+      answer += (answer ? "\n\n" : "") + content;
+      body.innerHTML = markdown(answer) + (calls.length ? cursor : "");
+      $("messages").scrollTop = $("messages").scrollHeight;
+    }
+    if (!calls.length) {
+      finished = true;
+      break;
+    }
+
+    messages.push({
+      role: "assistant",
+      content,
+      tool_calls: calls.map((call, index) => ({
+        id: call.id || `call_${round}_${index}`,
+        type: "function",
+        function: {
+          name: String((call.function && call.function.name) || ""),
+          arguments:
+            typeof (call.function && call.function.arguments) === "string"
+              ? call.function.arguments
+              : JSON.stringify((call.function && call.function.arguments) || {}),
+        },
+      })),
+    });
+
+    for (let index = 0; index < calls.length; index++) {
+      const call = calls[index];
+      const name = String((call.function && call.function.name) || "");
+      const callId = call.id || `call_${round}_${index}`;
+      let args = {};
+      try {
+        const rawArgs = call.function && call.function.arguments;
+        args = typeof rawArgs === "string" ? JSON.parse(rawArgs || "{}") : rawArgs || {};
+      } catch {
+        args = {};
+      }
+      if (!args || typeof args !== "object") args = {};
+      let result;
+      if (!allowed.has(name)) {
+        result = `Error: herramienta no permitida por este motor (${name}).`;
+        addMessage("tool", `⚠ ${name} · no permitida por el motor`);
+      } else {
+        addMessage("tool", `⚙ ${name} · ${describeLocalTool(name, args)}`);
+        try {
+          result = await runLocalTool(project.handle, name, args, readLimit);
+          addMessage("tool", `✓ ${name} · ${String(result).split("\n")[0].slice(0, 120)}`);
+        } catch (err) {
+          result = `Error: ${err.message}`;
+          addMessage("tool", `⚠ ${name} · ${err.message}`);
+        }
+      }
+      messages.push({ role: "tool", tool_call_id: callId, content: String(result) });
+    }
+  }
+
+  if (!answer.trim()) {
+    throw new Error("El modelo no devolvió respuesta. Prueba con un modelo que admita herramientas.");
+  }
+  state.messages.push({ role: "assistant", content: answer });
+  assistant.dataset.raw = answer;
+  body.innerHTML = markdown(answer);
+  const actions = document.createElement("span");
+  actions.className = "msg-copy-inline";
+  actions.innerHTML = `<button type="button" class="msg-copy-btn" data-copy-msg title="Copiar respuesta"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
+  body.appendChild(actions);
+  $("chat-status").textContent = `Listo · 🖥 ${project.name}`;
+  await loadFiles();
+  return answer;
+}
+
 /* ------------------------------------------------------------------ imagen y vídeo */
 
 async function generate() {
@@ -3895,10 +4125,322 @@ async function generate() {
 
 /* ------------------------------------------------------------------ proyectos y archivos */
 
+/* Carpetas del PC (File System Access API): el navegador pide permiso y el
+ * agente lee/escribe directamente en el disco, sin subir los archivos. */
+
+const LOCAL_MAX_READ = 20_000;
+const LOCAL_MAX_LIST = 300;
+const LOCAL_SKIP_DIRS = new Set([
+  ".git", ".hg", ".svn", "node_modules", "__pycache__", ".venv", "venv", "env",
+  ".next", ".nuxt", "build", "dist", ".gradle", ".idea", ".vscode",
+]);
+
+const LOCAL_TOOL_DEFS = [
+  {
+    type: "function",
+    function: {
+      name: "list_files",
+      description: "Lista archivos y carpetas dentro del proyecto.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Subcarpeta relativa al proyecto. Vacío o '.' para la raíz." },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_file",
+      description: "Lee un archivo de texto del proyecto.",
+      parameters: {
+        type: "object",
+        properties: { path: { type: "string", description: "Ruta relativa del archivo." } },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "write_file",
+      description:
+        "Crea o reemplaza un archivo con el contenido indicado. Úsalo para archivos nuevos o reescrituras completas.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Ruta relativa del archivo." },
+          content: { type: "string", description: "Contenido completo del archivo." },
+        },
+        required: ["path", "content"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "replace_in_file",
+      description:
+        "Reemplaza un fragmento de texto exacto dentro de un archivo existente. Mejor para cambios pequeños.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Ruta relativa del archivo." },
+          old: { type: "string", description: "Texto exacto que ya existe." },
+          new: { type: "string", description: "Texto nuevo que lo sustituye." },
+        },
+        required: ["path", "old", "new"],
+      },
+    },
+  },
+];
+const LOCAL_READ_TOOLS = LOCAL_TOOL_DEFS.filter(
+  (tool) => tool.function.name === "list_files" || tool.function.name === "read_file"
+);
+
+const supportsLocalProjects = () =>
+  typeof window !== "undefined" && typeof window.showDirectoryPicker === "function";
+
+async function localPermission(handle, mode = "readwrite", interactive = false) {
+  if (!handle || typeof handle.queryPermission !== "function") return true;
+  try {
+    if ((await handle.queryPermission({ mode })) === "granted") return true;
+    if (!interactive) return false;
+    return (await handle.requestPermission({ mode })) === "granted";
+  } catch {
+    return false;
+  }
+}
+
+async function refreshLocalProjects() {
+  try {
+    const all = await idbGetAll(LOCAL_PROJECTS_STORE);
+    state.localProjects = all
+      .map((rec) => ({ id: rec.id, name: rec.name, addedAt: rec.addedAt || 0 }))
+      .sort((a, b) => b.addedAt - a.addedAt);
+  } catch {
+    state.localProjects = [];
+  }
+}
+
+async function saveLocalProject(handle) {
+  const rec = {
+    id: `lp_${Date.now().toString(36)}`,
+    name: handle.name || "Carpeta del PC",
+    handle,
+    addedAt: Date.now(),
+  };
+  await idbSet(LOCAL_PROJECTS_STORE, rec.id, rec);
+  await refreshLocalProjects();
+  return rec;
+}
+
+async function clearLocalProject(rerender = true) {
+  state.localProject = null;
+  localStorage.removeItem("aihub.localProject");
+  renderProjectChip();
+  applyEngineUi();
+  if (rerender) await loadFiles();
+}
+
+async function selectLocalProject(id) {
+  const rec = await idbGet(LOCAL_PROJECTS_STORE, id);
+  if (!rec || !rec.handle) throw new Error("Esa carpeta ya no está disponible. Vuelve a abrirla.");
+  const ok = await localPermission(rec.handle, "readwrite", true);
+  if (!ok) throw new Error("Necesito permiso para leer y escribir en esa carpeta.");
+  state.project = "";
+  state.localProject = { id: rec.id, name: rec.name, handle: rec.handle };
+  state.filePath = "";
+  localStorage.setItem("aihub.localProject", rec.id);
+  localStorage.removeItem("aihub.project");
+  renderProjectChip();
+  applyEngineUi();
+  await loadFiles();
+  toast(`Carpeta del PC: ${rec.name}`, "ok");
+}
+
+async function removeLocalProject(id) {
+  await idbDelete(LOCAL_PROJECTS_STORE, id);
+  if (state.localProject && state.localProject.id === id) await clearLocalProject(false);
+  await refreshLocalProjects();
+}
+
+async function restoreLocalProject() {
+  await refreshLocalProjects();
+  const saved = localStorage.getItem("aihub.localProject");
+  if (!saved) return;
+  const rec = await idbGet(LOCAL_PROJECTS_STORE, saved).catch(() => null);
+  if (!rec || !rec.handle) {
+    localStorage.removeItem("aihub.localProject");
+    return;
+  }
+  if (await localPermission(rec.handle, "readwrite", false)) {
+    state.localProject = { id: rec.id, name: rec.name, handle: rec.handle };
+    state.project = "";
+    state.filePath = "";
+  }
+}
+
+function localPathParts(raw) {
+  const clean = String(raw || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!clean || clean === ".") return [];
+  const parts = clean.split("/").filter(Boolean);
+  if (parts.some((part) => part === "." || part === "..")) throw new Error("Ruta no válida.");
+  return parts;
+}
+
+async function localDir(handle, parts, create = false) {
+  let dir = handle;
+  for (const part of parts) dir = await dir.getDirectoryHandle(part, { create });
+  return dir;
+}
+
+async function localEntries(handle, rel) {
+  const dir = await localDir(handle, localPathParts(rel));
+  const found = [];
+  let scanned = 0;
+  for await (const [name, entry] of dir.entries()) {
+    if (++scanned > 4000) break; // carpetas enormes: no bloquear el navegador
+    if (name.startsWith(".") || LOCAL_SKIP_DIRS.has(name)) continue;
+    found.push({ name, dir: entry.kind === "directory", entry });
+  }
+  found.sort((a, b) => (b.dir ? 1 : 0) - (a.dir ? 1 : 0) || a.name.localeCompare(b.name));
+  const capped = found.slice(0, LOCAL_MAX_LIST);
+  for (const item of capped) {
+    if (item.dir) {
+      item.size = 0;
+      continue;
+    }
+    try {
+      item.size = (await item.entry.getFile()).size;
+    } catch {
+      item.size = 0;
+    }
+    delete item.entry;
+  }
+  return { entries: capped, total: found.length };
+}
+
+async function localList(handle, rel) {
+  const { entries, total } = await localEntries(handle, rel);
+  const lines = entries.map((e) => (e.dir ? `[dir] ${e.name}` : `${e.name} (${e.size} B)`));
+  if (total > entries.length) lines.push(`… ${total - entries.length} más`);
+  return lines.join("\n") || "(carpeta vacía)";
+}
+
+async function localReadRaw(handle, rel) {
+  const parts = localPathParts(rel);
+  if (!parts.length) throw new Error("Indica un archivo.");
+  const name = parts.pop();
+  const dir = await localDir(handle, parts);
+  const fileHandle = await dir.getFileHandle(name);
+  const file = await fileHandle.getFile();
+  if (file.size > 2_000_000) throw new Error("Archivo demasiado grande (máx. 2 MB).");
+  const text = await file.text();
+  if (text.includes("\u0000")) throw new Error("El archivo parece binario.");
+  return text;
+}
+
+async function localRead(handle, rel, maxChars = LOCAL_MAX_READ) {
+  const text = await localReadRaw(handle, rel);
+  return text.length > maxChars ? `${text.slice(0, maxChars)}\n… (recortado)` : text;
+}
+
+async function localWrite(handle, rel, content) {
+  const parts = localPathParts(rel);
+  if (!parts.length) throw new Error("Indica un archivo.");
+  const name = parts.pop();
+  const dir = await localDir(handle, parts, true);
+  const fileHandle = await dir.getFileHandle(name, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(String(content ?? ""));
+  await writable.close();
+  return `Escrito ${rel} (${String(content ?? "").length} caracteres).`;
+}
+
+async function localReplace(handle, rel, oldText, newText) {
+  if (!oldText) throw new Error("El texto a sustituir está vacío.");
+  let text = await localReadRaw(handle, rel);
+  let search = oldText;
+  let replacement = newText;
+  // En Windows los archivos suelen tener CRLF: comparamos en LF y restauramos.
+  const crlf = text.includes("\r\n");
+  if (crlf) {
+    text = text.replace(/\r\n/g, "\n");
+    search = search.replace(/\r\n/g, "\n");
+    replacement = replacement.replace(/\r\n/g, "\n");
+  }
+  const count = text.split(search).length - 1;
+  if (!count) throw new Error("No se encontró el texto indicado en el archivo.");
+  let updated = text.split(search).join(replacement);
+  if (crlf) updated = updated.replace(/\n/g, "\r\n");
+  await localWrite(handle, rel, updated);
+  return `Actualizado ${rel}: ${count} sustitución(es).`;
+}
+
+function describeLocalTool(name, args) {
+  if (name === "list_files") return `listar ${args.path || "."}`;
+  if (name === "read_file") return `leer ${args.path || ""}`;
+  if (name === "write_file") return `escribir ${args.path || ""} (${String(args.content || "").length} car.)`;
+  if (name === "replace_in_file") return `editar ${args.path || ""}`;
+  return name;
+}
+
+async function runLocalTool(handle, name, args, readLimit = LOCAL_MAX_READ) {
+  if (name === "list_files") return localList(handle, String(args.path || ""));
+  if (name === "read_file") return localRead(handle, String(args.path || ""), readLimit);
+  if (name === "write_file") return localWrite(handle, String(args.path || ""), args.content);
+  if (name === "replace_in_file") {
+    return localReplace(handle, String(args.path || ""), String(args.old ?? ""), String(args.new ?? ""));
+  }
+  throw new Error(`Herramienta no permitida: ${name}`);
+}
+
+async function loadLocalFiles() {
+  const list = $("file-list");
+  const project = state.localProject;
+  if (!project) return;
+  if (!(await localPermission(project.handle, "readwrite", false))) {
+    $("files-project").textContent = `🖥 ${project.name}`;
+    $("btn-file-up").hidden = true;
+    list.innerHTML =
+      `<small class="usage-dim">Permiso pendiente. Abre «Proyectos» y pulsa «Usar» en esta carpeta para volver a autorizarla.</small>`;
+    return;
+  }
+  try {
+    const { entries } = await localEntries(project.handle, state.filePath);
+    $("files-project").textContent = state.filePath
+      ? `🖥 ${project.name} / ${state.filePath}`
+      : `🖥 ${project.name} (tu PC)`;
+    $("btn-file-up").hidden = !state.filePath;
+    if (!entries.length) {
+      list.innerHTML = `<small class="usage-dim">Carpeta vacía.</small>`;
+      return;
+    }
+    const base = state.filePath ? `${state.filePath}/` : "";
+    list.innerHTML = entries.map((item) => `
+      <div class="file-row" data-path="${esc(base + item.name)}" data-dir="${item.dir ? "1" : "0"}">
+        <span>${item.dir ? "📁" : "📄"}</span>
+        <span class="file-name">${esc(item.name)}</span>
+        <small>${item.dir ? "carpeta" : fmtSize(item.size)}</small>
+      </div>`).join("");
+  } catch (exc) {
+    list.innerHTML = `<small class="usage-dim">${esc(exc.message)}</small>`;
+  }
+}
+
 function renderProjectChip() {
+  if (state.localProject) {
+    $("btn-project").textContent = `🖥 ${state.localProject.name}`;
+    $("btn-project").title = "Carpeta de tu PC (el agente lee y escribe con permiso del navegador)";
+    return;
+  }
   const active = (state.projects || []).find((item) => item.active);
   const label = active ? (active.root ? "Todos los proyectos" : active.name) : "Proyecto";
   $("btn-project").textContent = label;
+  $("btn-project").title = "";
 }
 
 function applyProjects(projects) {
@@ -3916,18 +4458,39 @@ function openProjects() {
       <td>${esc((item.kinds || []).join(", ") || "carpeta")}</td>
       <td>${item.count}</td>
       <td class="user-actions">
-        ${item.active ? '<span class="usage-dim">actual</span>' : `<button class="btn ghost mini" data-select="${esc(item.id)}">Usar</button>`}
+        ${item.active && !state.localProject ? '<span class="usage-dim">actual</span>' : `<button class="btn ghost mini" data-select="${esc(item.id)}">Usar</button>`}
       </td>
     </tr>`).join("");
   const canOpen = state.user.role === "admin" || state.user.desktop;
   const isAdmin = state.user.role === "admin";
+  const localRows = (state.localProjects || []).map((item) => `
+    <tr>
+      <td>🖥 ${esc(item.name)}</td>
+      <td>tu PC</td>
+      <td>—</td>
+      <td class="user-actions">
+        ${state.localProject && state.localProject.id === item.id ? '<span class="usage-dim">actual</span>' : `<button class="btn ghost mini" data-local-select="${esc(item.id)}">Usar</button>`}
+        <button class="btn ghost mini" data-local-remove="${esc(item.id)}">Quitar</button>
+      </td>
+    </tr>`).join("");
   openModal(`
     <div class="modal-head"><h2>Proyectos</h2><button class="icon-btn" data-close>Cerrar ✕</button></div>
     <section>
-      <p class="hint">Tus proyectos se guardan en la carpeta de proyectos del servidor. Selecciona uno existente, crea uno nuevo o, si eres administrador, explora cualquier otra carpeta del servidor.</p>
+      <p class="hint">Tus proyectos del servidor se guardan en la carpeta de proyectos de Oracle. También puedes abrir una carpeta de tu PC: el navegador pedirá permiso y el agente trabajará directamente sobre ella.</p>
       <div class="table-wrap">
         <table class="user-table"><thead><tr><th>Proyecto</th><th>Tipo</th><th>Elementos</th><th></th></tr></thead>
-        <tbody>${rows || '<tr><td colspan="4">Todavía no hay proyectos.</td></tr>'}</tbody></table>
+        <tbody>${rows || '<tr><td colspan="4">Todavía no hay proyectos en el servidor.</td></tr>'}</tbody></table>
+      </div>
+      <div class="local-projects">
+        <div class="local-projects-head">
+          <strong>🖥 Carpetas de tu PC</strong>
+          <button id="btn-open-pc-folder" class="btn ghost mini" type="button" ${supportsLocalProjects() ? "" : "disabled"}>📁 Abrir carpeta</button>
+        </div>
+        <p class="hint">Los archivos no se suben al servidor: el agente los lee y escribe en tu disco con el permiso del navegador. Con el motor «Archivos» solo lee; con «Agente» puede modificar.</p>
+        <div class="table-wrap">
+          <table class="user-table"><thead><tr><th>Carpeta</th><th>Tipo</th><th>Elementos</th><th></th></tr></thead>
+          <tbody>${localRows || `<tr><td colspan="4">${supportsLocalProjects() ? "Todavía no has abierto ninguna carpeta del PC." : "Tu navegador no permite abrir carpetas. Usa Chrome o Edge en el ordenador."}</td></tr>`}</tbody></table>
+        </div>
       </div>
       <div class="modal-row">
         <input id="new-project" type="text" placeholder="Nombre del proyecto nuevo" autocomplete="off">
@@ -3956,8 +4519,40 @@ function openProjects() {
       closeModal();
     });
   });
+  $("btn-open-pc-folder")?.addEventListener("click", async () => {
+    if (!supportsLocalProjects()) {
+      toast("Tu navegador no permite abrir carpetas. Usa Chrome o Edge en el ordenador.", "error");
+      return;
+    }
+    try {
+      const handle = await window.showDirectoryPicker({ mode: "readwrite", id: "aihub-local-project" });
+      const rec = await saveLocalProject(handle);
+      await selectLocalProject(rec.id);
+      closeModal();
+    } catch (exc) {
+      if (exc && exc.name !== "AbortError") toast(exc.message || "No se pudo abrir la carpeta.", "error");
+    }
+  });
+  $("modal-root").querySelectorAll("[data-local-select]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        await selectLocalProject(button.dataset.localSelect);
+        closeModal();
+      } catch (exc) {
+        toast(exc.message, "error");
+      }
+    });
+  });
+  $("modal-root").querySelectorAll("[data-local-remove]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await removeLocalProject(button.dataset.localRemove);
+      closeModal();
+      openProjects();
+    });
+  });
   $("btn-no-project").addEventListener("click", async () => {
     await chooseProject("");
+    await clearLocalProject(false);
     closeModal();
   });
   $("btn-create-project").addEventListener("click", async () => {
@@ -4140,8 +4735,12 @@ async function chooseProject(id) {
   try {
     const data = await api("/api/project/select", { method: "POST", body: { name: id } });
     applyProjects(data.projects);
+    state.localProject = null;
+    localStorage.removeItem("aihub.localProject");
     state.filePath = "";
     localStorage.setItem("aihub.project", state.project);
+    renderProjectChip();
+    applyEngineUi();
     await loadFiles();
     toast(data.workdir ? `Proyecto: ${data.name}` : "Sin proyecto.", "ok");
   } catch (exc) {
@@ -4149,7 +4748,24 @@ async function chooseProject(id) {
   }
 }
 
+function openFileViewer(path, text) {
+  openModal(`
+    <div class="modal-head">
+      <h2>${esc(path)}</h2>
+      <div class="user-actions">
+        <button class="btn ghost small" id="btn-copy-file">Copiar</button>
+        <button class="icon-btn" data-close>Cerrar ✕</button>
+      </div>
+    </div>
+    <section class="file-viewer"><pre>${esc(text)}</pre></section>`);
+  $("btn-copy-file")?.addEventListener("click", () => copyText(text));
+}
+
 async function loadFiles() {
+  if (state.localProject) {
+    await loadLocalFiles();
+    return;
+  }
   const list = $("file-list");
   if (!state.project) {
     list.innerHTML = `<small class="usage-dim">Elige un proyecto para ver sus archivos.</small>`;
@@ -4179,24 +4795,21 @@ async function loadFiles() {
 
 $("file-list")?.addEventListener?.("click", async (event) => {
   const row = event.target.closest(".file-row");
-  if (!row || !state.project) return;
+  const local = state.localProject;
+  if (!row || (!local && !state.project)) return;
   if (row.dataset.dir === "1") {
     state.filePath = row.dataset.path;
     await loadFiles();
     return;
   }
   try {
+    if (local) {
+      const text = await localReadRaw(local.handle, row.dataset.path);
+      openFileViewer(row.dataset.path, text);
+      return;
+    }
     const data = await api(`/api/file?project=${encodeURIComponent(state.project)}&path=${encodeURIComponent(row.dataset.path)}`);
-    openModal(`
-      <div class="modal-head">
-        <h2>${esc(data.path)}</h2>
-        <div class="user-actions">
-          <button class="btn ghost small" id="btn-copy-file">Copiar</button>
-          <button class="icon-btn" data-close>Cerrar ✕</button>
-        </div>
-      </div>
-      <section class="file-viewer"><pre>${esc(data.text)}</pre></section>`);
-    $("btn-copy-file")?.addEventListener("click", () => copyText(data.text));
+    openFileViewer(data.path, data.text);
   } catch (exc) {
     toast(exc.message, "error");
   }

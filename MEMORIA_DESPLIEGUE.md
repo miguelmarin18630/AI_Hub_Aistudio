@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 03/12/2026 · versión de la app **1.14.13** · commit **pendiente**
+> Última actualización: 03/12/2026 · versión de la app **1.14.14** · commit **pendiente**
 
 ---
 
@@ -401,7 +401,7 @@ sudo systemctl start ai-hub-web
 
 ---
 
-## 11. Novedades recientes (1.14.9 → 1.14.13)
+## 11. Novedades recientes (1.14.9 → 1.14.14)
 
 - **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
   «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
@@ -429,6 +429,17 @@ sudo systemctl start ai-hub-web
   escribir aunque el modelo lo intente. La UI ajusta los botones de adjuntar, el check de
   proyecto y el texto de ayuda según el motor; con llamada directa no hay acceso a proyectos.
   En Ajustes, cada proveedor muestra su motor y si es «directo».
+- **1.14.14** — **Carpetas del PC**: el explorador de proyectos permite abrir una
+  carpeta local con la File System Access API (Chrome/Edge). El permiso se guarda en
+  IndexedDB (`local_projects`) y la carpeta aparece en el explorador con 🖥.
+  - Motor `files`: el agente solo lista y lee (`list_files`, `read_file`).
+  - Motor `agent`: además crea y edita archivos (`write_file`, `replace_in_file`).
+  - El bucle de herramientas se ejecuta **en el navegador** sobre el disco local; los
+    archivos no se suben al servidor. Para proveedores en la nube, el navegador pide
+    una ronda al endpoint `/api/chat/tool-step`, ejecuta la herramienta y reenvía el
+    resultado; el servidor nunca toca el disco del usuario.
+  - Con Ollama en llamada directa el bucle también funciona (endpoint compatible OpenAI).
+  - El motor `chat` no usa la carpeta: hay que elegir `Archivos` o `Agente`.
 
 ### Modo directo (Ollama del PC)
 

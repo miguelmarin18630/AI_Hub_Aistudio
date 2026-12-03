@@ -2037,6 +2037,146 @@ app.post("/api/chat", async (req: AuthedRequest, res) => {
   }
 });
 
+/**
+ * Una sola ronda de herramientas para carpetas del PC.
+ * El navegador ejecuta las herramientas contra el disco local y reenvía los
+ * resultados; el servidor solo habla con el proveedor y devuelve el mensaje.
+ * No se ejecuta ninguna herramienta en el servidor.
+ */
+app.post("/api/chat/tool-step", async (req: AuthedRequest, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+  const data = req.body || {};
+  const providerId = String(data.provider || "");
+  const uid = String(data.uid || "");
+  const engine = data.engine === "files" ? "files" : "agent";
+  const rawMessages = Array.isArray(data.messages) ? data.messages : [];
+  if (!uid) {
+    res.status(400).json({ error: "Falta el modelo." });
+    return;
+  }
+
+  const cfg = config.loadConfig();
+  const clientAuth = parseClientAuth(data.client_auth);
+  const clientDirect = Boolean(clientAuth?.client_direct ?? data.client_direct);
+  const savedCustom = custom.getCustom(cfg, providerId);
+  const resolvedBase = String(clientAuth?.base || savedCustom?.base || "").trim();
+  const isOllama =
+    providerId === "ollama" ||
+    providerId.toLowerCase().includes("ollama") ||
+    resolvedBase.includes(":11434");
+
+  if (clientDirect && resolvedBase && /^https?:\/\/(localhost|127\.0\.0\.1)/.test(resolvedBase)) {
+    res.status(400).json({ error: "El modo directo se ejecuta en el navegador." });
+    return;
+  }
+
+  const providers = new Map(providerList(cfg).map((p) => [p.id, p]));
+  const hasClientCustom = Boolean(clientAuth && clientAuth.base);
+  if (!providers.has(providerId) && !hasClientCustom && !isOllama) {
+    res.status(400).json({ error: "Proveedor desconocido." });
+    return;
+  }
+
+  // Mensajes: solo roles válidos, con topes de tamaño para no reenviar basura.
+  const MAX_STEP_MESSAGES = 60;
+  const MAX_STEP_CONTENT = 60_000;
+  const textOnly = (value: unknown): string => {
+    if (typeof value === "string") return value.slice(0, MAX_STEP_CONTENT);
+    if (Array.isArray(value)) {
+      return value
+        .filter((part) => part && typeof part === "object" && (part as Record<string, unknown>).type === "text")
+        .map((part) => String((part as Record<string, unknown>).text || ""))
+        .join("\n")
+        .slice(0, MAX_STEP_CONTENT);
+    }
+    return "";
+  };
+  const stepMessages: ChatMessage[] = [];
+  for (const item of rawMessages.slice(-MAX_STEP_MESSAGES)) {
+    if (!item || typeof item !== "object") continue;
+    const role = String((item as Record<string, unknown>).role || "");
+    const content = textOnly((item as Record<string, unknown>).content);
+    if (role === "system" || role === "user") {
+      if (content.trim()) stepMessages.push({ role, content });
+      continue;
+    }
+    if (role === "assistant") {
+      const msg: ChatMessage = { role, content };
+      const calls = (item as Record<string, unknown>).tool_calls;
+      if (Array.isArray(calls) && calls.length) {
+        msg.tool_calls = calls.slice(0, 8).map((call, index) => {
+          const fn = ((call as Record<string, unknown>).function || {}) as Record<string, unknown>;
+          const args = fn.arguments;
+          return {
+            id: String((call as Record<string, unknown>).id || `call_${index}`),
+            type: "function",
+            function: {
+              name: String(fn.name || ""),
+              arguments:
+                typeof args === "string" ? args.slice(0, 20_000) : JSON.stringify(args || {}),
+            },
+          };
+        });
+      }
+      if (content.trim() || msg.tool_calls) stepMessages.push(msg);
+      continue;
+    }
+    if (role === "tool") {
+      const callId = String((item as Record<string, unknown>).tool_call_id || "");
+      if (!callId) continue;
+      stepMessages.push({ role, tool_call_id: callId, content: content || "(vacío)" });
+    }
+  }
+  if (!stepMessages.length) {
+    res.status(400).json({ error: "Faltan los mensajes." });
+    return;
+  }
+
+  const toolDefs = engine === "files" ? agent.READ_ONLY_TOOLS : agent.TOOLS;
+
+  try {
+    let key = clientAuth?.apiKey || String(savedCustom?.key || "");
+    let base = resolvedBase || String(savedCustom?.base || "");
+    if (providerId === "openrouter") {
+      key = key || config.openrouterKey(cfg, false);
+      base = base || api.BASE;
+    }
+    const isLocalBase = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::|\/|$)/i.test(base);
+    if (!key && !isLocalBase && !isOllama) {
+      throw new api.ApiError("Falta la clave de este proveedor. Añádela en Ajustes.");
+    }
+
+    let response: Record<string, unknown>;
+    if (isOllama) {
+      // Ollama nativo: los mensajes "tool" no necesitan tool_call_id.
+      const nativeMessages = stepMessages.map((msg) =>
+        msg.role === "tool" ? ({ role: "tool", content: msg.content } as ChatMessage) : msg
+      );
+      response = await api.chatOllamaTools(uid, nativeMessages, toolDefs, resolvedBase || undefined);
+    } else {
+      response = await api.chatTools(key, uid, stepMessages, toolDefs, base);
+    }
+    const choice = (Array.isArray(response.choices) ? response.choices[0] : null) as
+      | Record<string, unknown>
+      | null;
+    const message = (choice && (choice.message as Record<string, unknown>)) || {};
+    res.json({
+      message: {
+        role: "assistant",
+        content: String(message.content || ""),
+        tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls : [],
+      },
+      usage: response.usage || {},
+    });
+  } catch (err) {
+    console.error("[tool-step] Error:", (err as Error).message);
+    res.status(500).json({
+      error: err instanceof api.ApiError ? err.message : `Error inesperado: ${(err as Error).message}`,
+    });
+  }
+});
+
 // Image & Video generation + Media serving
 app.post("/api/image", async (req: AuthedRequest, res, next) => {
   const user = requireUser(req, res);

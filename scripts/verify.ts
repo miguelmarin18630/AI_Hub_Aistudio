@@ -469,6 +469,18 @@ function checkGithubSyncModule(): void {
   console.log("✓ Módulo de sincronización GitHub → robocopy/rsync + HMAC OK");
 }
 
+function checkLocalProjects(): void {
+  const app = fs.readFileSync(path.resolve(process.cwd(), "public/app.js"), "utf8");
+  const server = fs.readFileSync(path.resolve(process.cwd(), "server.ts"), "utf8");
+  assert.ok(app.includes("showDirectoryPicker"), "Debe poder abrir carpetas del PC");
+  assert.ok(app.includes("LOCAL_PROJECTS_STORE"), "Debe persistir los permisos de las carpetas del PC");
+  assert.ok(app.includes("runLocalProjectChat"), "Debe existir el bucle de agente sobre la carpeta local");
+  assert.ok(app.includes("/api/chat/tool-step"), "El agente local debe usar el proxy de una ronda");
+  assert.ok(server.includes('app.post("/api/chat/tool-step"'), "Falta el endpoint de una ronda de herramientas");
+  assert.ok(server.includes("agent.READ_ONLY_TOOLS"), "El motor files debe limitarse a lectura");
+  console.log("✓ Proyectos del PC con agente local (lectura/escritura) OK");
+}
+
 function checkV114Modules(): void {
   const hw = hardware.profile();
   assert.ok(hw.total_ram_gb > 0 && hw.capacity_gb > 0, "hardware.profile() debe devolver memoria positiva");
@@ -501,6 +513,7 @@ async function main(): Promise<void> {
   checkAccessCodes();
   checkGithubSyncModule();
   checkV114Modules();
+  checkLocalProjects();
   await checkLiveServer();
   console.log("Verificación AI Hub OK");
 }

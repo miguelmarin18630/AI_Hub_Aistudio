@@ -920,6 +920,21 @@ label > input, label > select { margin-top: 4px; }
 }
 .folder-row:hover { background: var(--panel-2); }
 
+.local-projects {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.local-projects-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.local-projects .table-wrap { margin-top: 8px; }
+.local-projects .hint { margin: 4px 0 8px; }
+
 .user-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .user-table th, .user-table td { text-align: left; padding: 6px; border-bottom: 1px solid var(--border); }
 .user-table th { color: var(--dim); font-weight: 600; }
