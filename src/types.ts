@@ -1,4 +1,4 @@
-export const APP_VERSION = "1.14.11";
+export const APP_VERSION = "1.14.12";
 
 export type ModelGroup = "code" | "reasoning" | "vision" | "chat" | "image" | "video";
 

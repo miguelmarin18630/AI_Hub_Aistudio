@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 03/12/2026 · versión de la app **1.14.11** · commit **pendiente**
+> Última actualización: 03/12/2026 · versión de la app **1.14.12** · commit **pendiente**
 
 ---
 
@@ -415,6 +415,11 @@ sudo systemctl start ai-hub-web
   ahora indica «Clave guardada» cuando existe y solo borra la clave si se marca
   explícitamente «Borrar la clave guardada»; guardar con el campo vacío conserva la clave.
   Se limpian además los `.tmp` huérfanos de escrituras antiguas de la bóveda.
+- **1.14.12** — En llamada directa el catálogo del proveedor Ollama se lee del
+  **Ollama del PC** (`/api/tags` desde el navegador), no del servidor. Así solo se
+  ofrecen modelos realmente instalados y se evita el error
+  `model '...' not found`. Si el modelo elegido desaparece, la app elige otro
+  automáticamente. Mensaje de error 404 más claro con el `ollama pull` sugerido.
 
 ### Modo directo (Ollama del PC)
 

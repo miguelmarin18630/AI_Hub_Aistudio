@@ -1618,6 +1618,14 @@ async function loadCatalog() {
   if (data.hardware) state.hardware = data.hardware;
   syncStateFromVault();
 
+  // En llamada directa, traer los modelos reales del Ollama del PC antes de elegir uno.
+  const directIds = ((state.vault && state.vault.custom_providers) || [])
+    .filter((p) => isOllamaDirectProvider(p))
+    .map((p) => p.id);
+  if (directIds.length) {
+    await refreshCatalog(false, directIds, true);
+  }
+
   const preferred = (state.vault && state.vault.prefs && state.vault.prefs.selected_model) || localStorage.getItem("aihub.model");
   if (preferred) {
     const [provider, uid] = preferred.split("::");
@@ -1642,29 +1650,144 @@ async function loadCatalog() {
   }
 }
 
-async function refreshCatalog(showOverlay, onlyProviders = null) {
+/** ¿La base apunta al propio equipo (Ollama del PC)? */
+function isLocalDirectBase(base) {
+  try {
+    const host = new URL(String(base || "")).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+/** Proveedor directo que habla el protocolo nativo de Ollama (/api/tags). */
+function isOllamaDirectProvider(provider) {
+  if (!provider || !provider.client_direct || !isLocalDirectBase(provider.base)) return false;
+  const text = `${provider.id || ""} ${provider.name || ""} ${provider.base || ""}`.toLowerCase();
+  return text.includes("ollama") || /:11434(\/|$)/.test(String(provider.base || ""));
+}
+
+/** Lista los modelos instalados en el Ollama del PC (navegador → 127.0.0.1). */
+async function fetchDirectOllamaTags(provider) {
+  const origin = String(provider.base || "").replace(/\/+$/, "").replace(/\/v1$/i, "");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(`${origin}/api/tags`, { signal: controller.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json().catch(() => ({}));
+    const tags = Array.isArray(data.models) ? data.models : [];
+    return new Map(
+      tags
+        .map((item) => [String(item.name || item.model || "").trim(), item])
+        .filter(([name]) => Boolean(name))
+    );
+  } catch (err) {
+    if (err.name === "AbortError") throw new Error("tiempo de espera agotado");
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function directOllamaModel(provider, name, tag) {
+  return {
+    provider: provider.id,
+    uid: name,
+    name,
+    category: "code",
+    free: true,
+    p_in: 0,
+    p_out: 0,
+    price: 0,
+    unit: "local",
+    context: null,
+    desc: "Modelo instalado en tu Ollama del PC.",
+    tags: ["local", "instalado"],
+    group: "code",
+    group_label: "Programación",
+    price_text: "Gratis",
+    price_detail: "",
+    context_text: "",
+    info_text: "Local · instalado en tu PC",
+    effective_price: 0,
+    provider_name: provider.name || provider.id,
+    provider_color: provider.color || "#8b93a7",
+    provider_glyph: provider.glyph || "◆",
+    relevance_score: 0,
+    extra: { installed: true, size: tag && tag.size, modified: tag && tag.modified_at },
+  };
+}
+
+/** Sustituye el catálogo del proveedor directo por los modelos reales del PC. */
+async function applyDirectOllamaCatalog(provider, grouped, errors, updatedIds) {
+  const tags = await fetchDirectOllamaTags(provider);
+  if (!tags.size) {
+    throw new Error("no hay modelos instalados; ejecuta 'ollama pull <modelo>' en el PC");
+  }
+  const previous = Array.isArray(grouped[provider.id]) ? grouped[provider.id] : [];
+  const byUid = new Map(previous.map((m) => [m.uid, m]));
+  const models = [];
+  for (const [name, tag] of tags) {
+    const base = byUid.get(name);
+    if (base) {
+      models.push({
+        ...base,
+        extra: { ...(base.extra || {}), installed: true, downloadable: false },
+        tags: (base.tags || []).filter((t) => t !== "requiere descarga"),
+      });
+    } else {
+      models.push(directOllamaModel(provider, name, tag));
+    }
+  }
+  grouped[provider.id] = models;
+  updatedIds.add(provider.id);
+  delete errors[provider.id];
+}
+
+async function refreshCatalog(showOverlay, onlyProviders = null, silent = false) {
   if (state.busy) return;
   if (showOverlay) showLoading("Actualizando catálogos…");
   try {
-    const body = {
-      stateless: true,
-      custom_providers: (state.vault && state.vault.custom_providers) || [],
-    };
-    if (Array.isArray(onlyProviders) && onlyProviders.length) {
-      body.providers = onlyProviders;
+    const allCustom = (state.vault && state.vault.custom_providers) || [];
+    const directProviders = allCustom.filter((p) => isOllamaDirectProvider(p));
+    const directIds = new Set(directProviders.map((p) => p.id));
+    const requested = Array.isArray(onlyProviders) && onlyProviders.length ? onlyProviders : null;
+    const serverTargets = requested ? requested.filter((id) => !directIds.has(id)) : null;
+    const shouldCallServer = requested ? serverTargets.length > 0 : true;
+
+    let data = { models: [], errors: {}, updated: [] };
+    if (shouldCallServer) {
+      const body = { stateless: true, custom_providers: allCustom };
+      if (serverTargets) body.providers = serverTargets;
+      data = await api("/api/refresh", { method: "POST", body });
     }
-    const data = await api("/api/refresh", { method: "POST", body });
     if (Array.isArray(data.groups) && data.groups.length) state.groups = data.groups;
     if (data.hardware) state.hardware = data.hardware;
+
     const grouped = {};
     for (const m of data.models || []) {
       if (!grouped[m.provider]) grouped[m.provider] = [];
       grouped[m.provider].push(m);
     }
+    const errors = { ...(data.errors || {}) };
+    const updatedIds = new Set([...(data.updated || []), ...Object.keys(grouped)]);
+
+    // En llamada directa el catálogo debe salir del Ollama del PC, no del servidor.
+    const directTargets = requested
+      ? directProviders.filter((p) => requested.includes(p.id))
+      : directProviders;
+    for (const provider of directTargets) {
+      try {
+        await applyDirectOllamaCatalog(provider, grouped, errors, updatedIds);
+      } catch (err) {
+        errors[provider.id] = `Ollama del PC: ${err.message}`;
+      }
+    }
+
     if (state.vault) {
-      const updatedIds = new Set(data.updated || Object.keys(grouped));
       for (const pid of updatedIds) {
-        if (grouped[pid] || !(data.errors && data.errors[pid])) {
+        if (grouped[pid] || !errors[pid]) {
           state.vault.models_by_provider[pid] = grouped[pid] || [];
         }
       }
@@ -1672,17 +1795,36 @@ async function refreshCatalog(showOverlay, onlyProviders = null) {
       await pushVaultToServerNow();
     }
     syncStateFromVault();
+
+    // Si el modelo elegido ya no existe (p. ej. no está instalado en el PC), elegir otro.
+    if (state.selected) {
+      const still = state.models.find(
+        (m) => m.provider === state.selected.provider && m.uid === state.selected.uid
+      );
+      if (still) {
+        state.selected = still;
+      } else {
+        state.selected = null;
+        const next =
+          firstFitModel(state.models) ||
+          state.models.find((m) => m.category === "code") ||
+          state.models[0];
+        if (next) selectModel(next, false);
+      }
+    }
+
     renderProviders();
     renderModels();
-    const errors = data.errors || {};
     const keys = Object.keys(errors);
-    if (keys.length) {
-      keys.slice(0, 3).forEach((key) => toast(`${key}: ${errors[key]}`, "error"));
-    } else {
-      toast("Catálogos actualizados en tu disco duro local.", "ok");
+    if (!silent) {
+      if (keys.length) {
+        keys.slice(0, 3).forEach((key) => toast(`${key}: ${errors[key]}`, "error"));
+      } else {
+        toast("Catálogos actualizados en tu disco duro local.", "ok");
+      }
     }
   } catch (exc) {
-    toast(exc.message, "error");
+    if (!silent) toast(exc.message, "error");
   } finally {
     hideLoading();
   }
@@ -3555,7 +3697,18 @@ async function runDirectChat(base, model, payload, assistant, body) {
   }
   if (!res.ok) {
     const txt = await res.text().catch(() => "");
-    throw new Error(`Ollama directo (HTTP ${res.status}): ${txt.slice(0, 200) || "sin detalle"}`);
+    let detail = txt.slice(0, 200);
+    try {
+      const parsed = JSON.parse(txt);
+      if (parsed && parsed.error && parsed.error.message) detail = parsed.error.message;
+    } catch { /* no es JSON */ }
+    if (res.status === 404 && /not found/i.test(detail)) {
+      throw new Error(
+        `El modelo "${model.uid}" no está instalado en tu Ollama del PC. ` +
+        `Ejecuta en el PC: ollama pull ${model.uid}`
+      );
+    }
+    throw new Error(`Ollama directo (HTTP ${res.status}): ${detail || "sin detalle"}`);
   }
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
