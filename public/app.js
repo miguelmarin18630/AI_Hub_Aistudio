@@ -600,6 +600,14 @@ function customProviderToEntry(record) {
   };
 }
 
+/** Modelos que solo funcionan dentro de la app del proveedor (OpenCode Zen «free»). */
+function isAppOnlyModelEntry(providerId, model) {
+  const rec = ((state.vault && state.vault.custom_providers) || []).find((p) => p.id === providerId);
+  const base = String((rec && rec.base) || "").toLowerCase();
+  if (!base.includes("opencode.ai/zen")) return false;
+  return /(^|[^a-z])free([^a-z]|$)/i.test(String((model && model.uid) || ""));
+}
+
 function syncStateFromVault() {
   if (!state.vault) return;
   const customEntries = (state.vault.custom_providers || []).map(customProviderToEntry);
@@ -610,7 +618,10 @@ function syncStateFromVault() {
   for (const pid of Object.keys(cache)) {
     if (!activeIds.has(pid)) continue;
     const list = Array.isArray(cache[pid]) ? cache[pid] : [];
-    for (const m of list) models.push(m);
+    for (const m of list) {
+      if (isAppOnlyModelEntry(pid, m)) continue;
+      models.push(m);
+    }
   }
   state.models = models;
   state.favorites = [...(state.vault.favorite_models || [])];
@@ -1901,7 +1912,8 @@ function renderProviders() {
   menu.appendChild(all);
   for (const provider of state.providers) {
     const count = counts[provider.id] || { total: 0, free: 0 };
-    if (!count.total && state.group !== "all") continue;
+    // Un proveedor sin modelos usables no aporta nada al selector.
+    if (!count.total) continue;
     const item = document.createElement("button");
     item.type = "button";
     item.className = "provider-item" + (state.providerFilter === provider.id ? " active" : "");
@@ -5539,7 +5551,7 @@ async function openEditProvider(id) {
         </label>
         <small class="usage-dim">Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
         ${String(provider.base || "").includes("opencode.ai/zen")
-          ? '<p class="hint">Los modelos «free» de OpenCode solo funcionan dentro de la app de OpenCode; por API responden 429. Usa un modelo de pago o otro proveedor.</p>'
+          ? '<p class="hint">Los modelos «free» de OpenCode solo funcionan dentro de la app de OpenCode; por API responden 429, así que no se muestran. Usa un modelo de pago o otro proveedor.</p>'
           : ""}
       </div>
       <div class="provider-checks-row">

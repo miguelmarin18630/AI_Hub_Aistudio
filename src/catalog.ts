@@ -21,11 +21,17 @@ export const CACHE_VERSION = 4;
  */
 export const ONLY_FREE_OPENROUTER = process.env.OPENROUTER_ONLY_FREE !== "0";
 
-/** ¿Hay que ocultar este modelo del catálogo? Solo afecta al texto de pago de OpenRouter. */
-export function isHiddenModel(model: ModelData): boolean {
+/** ¿Hay que ocultar este modelo del catálogo? */
+export function isHiddenModel(model: ModelData, provider?: ProviderInfo): boolean {
   const pid = String(model.provider || "").toLowerCase();
   const isOr = pid === "openrouter" || pid.startsWith("custom_openrouter");
-  return ONLY_FREE_OPENROUTER && isOr && model.category === "code" && !model.free;
+  if (ONLY_FREE_OPENROUTER && isOr && model.category === "code" && !model.free) return true;
+  // OpenCode Zen: sus modelos «free» solo funcionan dentro de su app, no por API.
+  const base = String(provider?.sub || "").toLowerCase();
+  if (base.includes("opencode.ai") && model.category === "code") {
+    if (/(^|[^a-z])free([^a-z]|$)/i.test(String(model.uid || ""))) return true;
+  }
+  return false;
 }
 
 export const MODEL_GROUPS: ModelGroupInfo[] = [

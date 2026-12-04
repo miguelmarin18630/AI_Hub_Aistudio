@@ -209,6 +209,11 @@ const NOT_CHAT = [
   "-live",
   "bidi",
   "veo-",
+  "realtime",
+  "audio",
+  "guard",
+  "orpheus",
+  "speech",
 ];
 const IMAGE_WORDS = ["image", "dall-e", "imagen", "flux", "gpt-image"];
 const VISION_WORDS = [
@@ -320,6 +325,18 @@ export function hasFreeTier(record: CustomProviderRecord): boolean {
   return false;
 }
 
+/**
+ * Modelos que el proveedor solo permite dentro de su propia aplicación.
+ * OpenCode Zen ofrece modelos «free» que únicamente funcionan en la app de
+ * OpenCode: por API responden 429 «Free models work in OpenCode». No tiene
+ * sentido listarlos si no se pueden usar desde aquí.
+ */
+export function isAppOnlyModel(record: CustomProviderRecord, modelId: string): boolean {
+  const base = String(record.base || "").toLowerCase();
+  if (!base.includes("opencode.ai/zen")) return false;
+  return /(^|[^a-z])free([^a-z]|$)/i.test(String(modelId || ""));
+}
+
 export function records(cfg: UserConfig): CustomProviderRecord[] {
   return Array.isArray(cfg.custom_providers)
     ? cfg.custom_providers.filter((item) => Boolean(item && typeof item === "object"))
@@ -400,6 +417,8 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
     if (!modelId || seenIds.has(uniqueKey)) continue;
     const category = classify(modelId);
     if (!category) continue;
+    // Modelos que solo valen dentro de la app del proveedor (OpenCode Zen free).
+    if (isAppOnlyModel(record, modelId)) continue;
     seenIds.add(uniqueKey);
     const vision = isVision(modelId) && category === "code";
     const tags = category === "code" ? ["herramientas"] : ["imagen"];
@@ -448,13 +467,21 @@ export async function fetchCustomModels(record: CustomProviderRecord): Promise<M
   }
 
   if (!models.length) {
+    if (base.toLowerCase().includes("opencode.ai/zen")) {
+      throw new api.ApiError(
+        "OpenCode Zen solo permite usar sus modelos «free» dentro de la app de OpenCode; por API no funcionan. " +
+          "Añade un modelo de pago o usa otro proveedor."
+      );
+    }
     throw new api.ApiError("La API respondió, pero no encontré modelos de chat ni de imagen.");
   }
   if (record.only_free) {
     const freeOnly = filterOnlyFree(models, true);
     if (!freeOnly.length) {
       throw new api.ApiError(
-        "Este proveedor no tiene modelos gratuitos detectados. Edítalo y desmarca «Solo los modelos que sean gratuitos» si quieres ver los de pago."
+        base.toLowerCase().includes("opencode.ai/zen")
+          ? "OpenCode Zen no tiene modelos gratuitos utilizables por API. Desmarca «Solo los modelos que sean gratuitos» para ver los de pago."
+          : "Este proveedor no tiene modelos gratuitos detectados. Edítalo y desmarca «Solo los modelos que sean gratuitos» si quieres ver los de pago."
       );
     }
     return freeOnly;

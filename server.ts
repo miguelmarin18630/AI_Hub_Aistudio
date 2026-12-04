@@ -142,7 +142,7 @@ function allModels(cfg: UserConfig): { providers: ProviderInfo[]; models: ModelP
   for (const provider of providers) {
     const { models: cached, ts } = catalog.cachedModels(provider.id);
     for (const model of cached) {
-      if (catalog.isHiddenModel(model)) continue;
+      if (catalog.isHiddenModel(model, byId.get(model.provider) || provider)) continue;
       const payload = catalog.modelPayload(model, byId.get(model.provider) || provider);
       payload.cached_at = ts;
       models.push(payload);
@@ -956,6 +956,7 @@ app.post("/api/refresh", async (req: AuthedRequest, res, next) => {
           if (stateless) {
             const pInfo = providerById.get(pid);
             for (const m of entry.models) {
+              if (catalog.isHiddenModel(m, pInfo)) continue;
               const payload = catalog.modelPayload(m, pInfo);
               payload.cached_at = nowTs;
               statelessModels.push(payload);
@@ -974,6 +975,7 @@ app.post("/api/refresh", async (req: AuthedRequest, res, next) => {
         if (stateless) {
           const pInfo = providerById.get(record.id) || custom.providerEntry(record);
           for (const m of models) {
+            if (catalog.isHiddenModel(m, pInfo)) continue;
             const payload = catalog.modelPayload(m, pInfo);
             payload.cached_at = nowTs;
             statelessModels.push(payload);

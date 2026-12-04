@@ -10,7 +10,7 @@ import * as github from "../src/github.ts";
 import * as hardware from "../src/hardware.ts";
 import * as githubSync from "../src/sync.ts";
 import { APP_VERSION } from "../src/types.ts";
-import type { ChatMessage, CustomProviderRecord, ModelData } from "../src/types.ts";
+import type { ChatMessage, CustomProviderRecord, ModelData, ProviderInfo } from "../src/types.ts";
 
 function checkVersion(): void {
   const pkgPath = path.resolve(process.cwd(), "package.json");
@@ -305,6 +305,52 @@ function checkFreeModelRules(): void {
     catalog.ONLY_FREE_OPENROUTER,
     "isHiddenModel debe reconocer custom_openrouter"
   );
+  const opencodeRecord: CustomProviderRecord = {
+    id: "custom_opencode",
+    name: "OpenCode",
+    base: "https://opencode.ai/zen/v1",
+    key: "",
+    glyph: "◆",
+    color: "#9aa4b2",
+    categories: ["code"],
+  };
+  assert.equal(
+    custom.isAppOnlyModel(opencodeRecord, "deepseek-v4.1-flash-free"),
+    true,
+    "Los modelos free de OpenCode solo funcionan en su app y no deben listarse"
+  );
+  assert.equal(custom.isAppOnlyModel(opencodeRecord, "deepseek-v4.1-flash"), false, "El de pago sí se puede usar");
+  assert.equal(
+    custom.isAppOnlyModel(geminiRecord, "gemini-2.5-flash-free"),
+    false,
+    "El filtro de app-only solo aplica a OpenCode Zen"
+  );
+  const opencodeProvider: ProviderInfo = {
+    id: "custom_opencode",
+    name: "OpenCode",
+    sub: "opencode.ai/zen/v1",
+    glyph: "◆",
+    color: "#9aa4b2",
+    categories: ["code"],
+    custom: true,
+  };
+  assert.equal(
+    catalog.isHiddenModel({ ...freeBase, provider: "custom_opencode", uid: "nemotron-3.5-lightning-free" }, opencodeProvider),
+    true,
+    "La caché antigua tampoco debe mostrar los free de OpenCode"
+  );
+  assert.equal(
+    catalog.isHiddenModel({ ...freeBase, provider: "custom_opencode", uid: "deepseek-v4.1-flash" }, opencodeProvider),
+    false,
+    "La caché debe conservar los modelos usables de OpenCode"
+  );
+  assert.equal(custom.classify("gpt-realtime-mini"), null, "Los modelos de tiempo real no son de chat");
+  assert.equal(
+    custom.classify("canopylabs/orpheus-v1-english"),
+    null,
+    "Los modelos de audio/TTS no son de chat"
+  );
+  assert.equal(custom.classify("openai/gpt-oss-120b"), "code", "Los modelos de chat siguen clasificándose");
   console.log("✓ Reglas de clasificación gratis/pago (incl. OpenAI mini/nano y custom_openrouter) OK");
 }
 

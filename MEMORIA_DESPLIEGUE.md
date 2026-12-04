@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 03/12/2026 · versión de la app **1.14.16** · commit **c583596**
+> Última actualización: 04/12/2026 · versión de la app **1.14.17** · commit **pendiente**
 
 ---
 
@@ -401,7 +401,7 @@ sudo systemctl start ai-hub-web
 
 ---
 
-## 11. Novedades recientes (1.14.9 → 1.14.16)
+## 11. Novedades recientes (1.14.9 → 1.14.17)
 
 - **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
   «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
@@ -453,6 +453,15 @@ sudo systemctl start ai-hub-web
 - **1.14.16** — Orden visual del agente de carpeta: las líneas de herramientas
   (`list_files`, `read_file`, …) se muestran **antes** de la respuesta. Antes la
   burbuja del asistente se creaba primero y el registro quedaba debajo.
+- **1.14.17** — Solo se muestran los modelos que se pueden usar desde la app:
+  - **OpenCode Zen**: sus modelos `free` solo funcionan dentro de la app de OpenCode
+    (por API responden 429), así que se ocultan del catálogo. Si el proveedor se queda
+    sin modelos usables, se explica con un error claro al actualizar.
+  - Se filtran también en la caché antigua del navegador y en el servidor, para que no
+    reaparezcan al recargar sin actualizar el catálogo.
+  - Se descartan endpoints que no son de chat (audio, `realtime`, TTS, `guard`,
+    moderación, embeddings…) y que antes aparecían y fallaban al usarlos.
+  - El selector de proveedores ya no muestra proveedores con 0 modelos usables.
 
 ### Modo directo (Ollama del PC)
 
