@@ -71,6 +71,7 @@ function defaultVault() {
     version: 1,
     updated_at: Date.now(),
     migrated_from_server: false,
+    engines_auto: 0,
     openrouter_api_key: "",
     custom_providers: [],
     models_by_provider: {},
@@ -142,6 +143,7 @@ function normalizeVault(raw) {
     base.prefs = { ...base.prefs, ...raw.prefs };
   }
   base.migrated_from_server = Boolean(raw.migrated_from_server);
+  base.engines_auto = Number(raw.engines_auto || 0);
   base.updated_at = Number(raw.updated_at || Date.now());
 
   // Migrar clave legada openrouter_api_key a proveedor añadido en custom_providers
@@ -569,6 +571,42 @@ function providerEngine(providerId) {
 function providerIsDirect(providerId) {
   const rec = ((state.vault && state.vault.custom_providers) || []).find((p) => p.id === providerId);
   return Boolean(rec && rec.client_direct && isLocalDirectBase(rec.base));
+}
+
+/** Preset que corresponde a la URL de un proveedor ya añadido (por host). */
+function presetForProvider(record) {
+  const base = String((record && record.base) || "").toLowerCase();
+  let host = "";
+  try { host = new URL(base).host.toLowerCase(); } catch { /* ignore */ }
+  if (!host) return null;
+  return (state.presets || []).find((preset) => {
+    try { return new URL(String(preset.base || "")).host.toLowerCase() === host; } catch { return false; }
+  }) || null;
+}
+
+/** Motor recomendado según el proveedor (el usuario puede cambiarlo después). */
+function suggestedEngineFor(record) {
+  const preset = presetForProvider(record);
+  if (preset && preset.engine) return preset.engine;
+  const text = `${(record && record.id) || ""} ${(record && record.name) || ""} ${(record && record.base) || ""}`.toLowerCase();
+  if (/opencode\.ai|ollama|:11434|localhost|127\.0\.0\.1/.test(text)) return "agent";
+  return "chat";
+}
+
+/**
+ * Migración única: los proveedores añadidos antes de que el motor fuera
+ * automático se quedaron en «chat». Se les asigna el motor de su preset.
+ */
+function migrateProviderEngines() {
+  if (!state.vault) return false;
+  if (Number(state.vault.engines_auto || 0) >= 2) return false;
+  const providers = state.vault.custom_providers || [];
+  for (const record of providers) {
+    const next = suggestedEngineFor(record);
+    if (next && record.engine !== next) record.engine = next;
+  }
+  state.vault.engines_auto = 2;
+  return true;
 }
 
 function uniqueCustomProviderId(presetId) {
@@ -1660,7 +1698,13 @@ async function loadCatalog() {
   state.projects = data.projects || [];
   state.settings = data.settings || state.settings;
   if (data.hardware) state.hardware = data.hardware;
+  // Los proveedores antiguos se quedaron en «chat»: asignar el motor de su preset.
+  const enginesMigrated = migrateProviderEngines();
   syncStateFromVault();
+  if (enginesMigrated) {
+    await saveUserVault(true);
+    pushVaultToServerNow();
+  }
 
   // En llamada directa, traer los modelos reales del Ollama del PC antes de elegir uno.
   const directIds = ((state.vault && state.vault.custom_providers) || [])
@@ -5032,7 +5076,7 @@ async function openSettings(tab = "main") {
       </div>
       <div class="modal-row">
         <select id="preset" class="select">
-          ${presets.map((item) => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join("")}
+          ${presets.map((item) => `<option value="${esc(item.id)}">${esc(item.name)}${item.free_tier ? " · gratis" : ""}</option>`).join("")}
         </select>
         <input id="custom-name" name="aihub_provider_name" type="text" placeholder="Nombre" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
         <input id="custom-base" name="aihub_provider_endpoint" type="text" placeholder="URL base (p. ej. https://openrouter.ai/api/v1)" autocomplete="off" data-lpignore="true" data-1p-ignore="true">
@@ -5052,7 +5096,7 @@ async function openSettings(tab = "main") {
             <option value="multimodal">Multimodal (imágenes/vídeo)</option>
           </select>
         </label>
-        <small class="usage-dim">Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
+        <small class="usage-dim">Se elige automáticamente según el proveedor; puedes cambiarlo. Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="only-free" checked> Solo los modelos que sean gratuitos</label>
@@ -5184,8 +5228,19 @@ async function openSettings(tab = "main") {
     $("custom-name").value = presetObj.id === "custom" ? "" : presetObj.name;
     $("custom-base").value = presetObj.base || "";
     if ($("custom-key")) $("custom-key").value = "";
-    $("preset-help").textContent = presetObj.help || "";
+    $("preset-help").textContent = (presetObj.help || "") +
+      (presetObj.free_tier
+        ? " · Tiene modelos gratuitos por API (con límites de uso)."
+        : " · Requiere saldo o créditos de prueba.");
     if ($("cat-media")) $("cat-media").checked = presetObj.id === "openrouter";
+    // Motor y opciones según el proveedor; se pueden cambiar a mano después.
+    if ($("custom-engine") && presetObj.engine) $("custom-engine").value = presetObj.engine;
+    if ($("only-free")) $("only-free").checked = Boolean(presetObj.free_tier);
+    if ($("custom-direct")) {
+      let local = false;
+      try { local = isLocalDirectBase(presetObj.base || ""); } catch { local = false; }
+      $("custom-direct").checked = local;
+    }
   };
   $("preset").addEventListener("change", syncPreset);
   syncPreset();
@@ -5549,7 +5604,7 @@ async function openEditProvider(id) {
             <option value="multimodal" ${provider.engine === "multimodal" ? "selected" : ""}>Multimodal (imágenes/vídeo)</option>
           </select>
         </label>
-        <small class="usage-dim">Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
+        <small class="usage-dim">Se asigna automáticamente al añadir según el proveedor; puedes cambiarlo. Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
         ${String(provider.base || "").includes("opencode.ai/zen")
           ? '<p class="hint">Los modelos «free» de OpenCode solo funcionan dentro de la app de OpenCode; por API responden 429, así que no se muestran. Usa un modelo de pago o otro proveedor.</p>'
           : ""}

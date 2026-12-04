@@ -195,6 +195,47 @@ export const PRESETS: ProviderPreset[] = [
   },
 ];
 
+/**
+ * Motor y disponibilidad de modelos gratuitos por preset. Se aplican al añadir
+ * el proveedor y el motor se puede cambiar después en Ajustes.
+ * - `agent`: chat con lectura/escritura de proyectos (lo normal en un LLM actual).
+ * - `chat`: proveedores sin herramientas (p. ej. Perplexity, API de búsqueda).
+ * - `free_tier`: el proveedor permite usar modelos gratis por API con límites.
+ *   Los que solo dan créditos de prueba no cuentan como gratis.
+ */
+const PRESET_DEFAULTS: Record<string, { engine: ProviderPreset["engine"]; free_tier: boolean }> = {
+  openrouter: { engine: "agent", free_tier: true },
+  ollama: { engine: "agent", free_tier: true },
+  opencode: { engine: "agent", free_tier: false },
+  openai: { engine: "agent", free_tier: false },
+  gemini: { engine: "agent", free_tier: true },
+  groq: { engine: "agent", free_tier: true },
+  deepseek: { engine: "agent", free_tier: false },
+  mistral: { engine: "agent", free_tier: false },
+  together: { engine: "agent", free_tier: false },
+  perplexity: { engine: "chat", free_tier: false },
+  fireworks: { engine: "agent", free_tier: false },
+  xai: { engine: "agent", free_tier: false },
+  cerebras: { engine: "agent", free_tier: true },
+  sambanova: { engine: "agent", free_tier: true },
+  huggingface: { engine: "agent", free_tier: false },
+  novita: { engine: "agent", free_tier: false },
+  siliconflow: { engine: "agent", free_tier: false },
+  hyperbolic: { engine: "agent", free_tier: false },
+  cohere: { engine: "agent", free_tier: false },
+  dashscope: { engine: "agent", free_tier: false },
+  moonshot: { engine: "agent", free_tier: false },
+  minimax: { engine: "agent", free_tier: false },
+  custom: { engine: "chat", free_tier: false },
+};
+
+for (const preset of PRESETS) {
+  const defaults = PRESET_DEFAULTS[preset.id];
+  if (!defaults) continue;
+  preset.engine = defaults.engine;
+  preset.free_tier = defaults.free_tier;
+}
+
 const NOT_CHAT = [
   "embed",
   "whisper",

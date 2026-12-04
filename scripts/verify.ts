@@ -369,6 +369,17 @@ function checkNoBuiltInProviders(): void {
   for (const id of ["openrouter", "ollama", "opencode"]) {
     assert.ok(presetIds.has(id), `Falta el preset '${id}' en custom.PRESETS`);
   }
+  const engines = new Set(["chat", "files", "agent", "multimodal"]);
+  for (const preset of custom.PRESETS) {
+    assert.ok(engines.has(String(preset.engine)), `El preset '${preset.id}' debe traer un motor válido`);
+    assert.equal(typeof preset.free_tier, "boolean", `El preset '${preset.id}' debe indicar si tiene modelos gratis`);
+  }
+  const byId = new Map(custom.PRESETS.map((p) => [p.id, p]));
+  assert.equal(byId.get("ollama")?.engine, "agent", "Ollama debe añadirse como Agente");
+  assert.equal(byId.get("opencode")?.engine, "agent", "OpenCode (de pago) debe añadirse como Agente");
+  assert.equal(byId.get("opencode")?.free_tier, false, "OpenCode no tiene modelos gratis usables por API");
+  assert.equal(byId.get("groq")?.free_tier, true, "Groq sí tiene tier gratuito");
+  assert.equal(byId.get("perplexity")?.engine, "chat", "Perplexity no soporta herramientas de proyecto");
   console.log("✓ Sin proveedores integrados (OpenRouter, Ollama y OpenCode como proveedores añadidos) OK");
 }
 

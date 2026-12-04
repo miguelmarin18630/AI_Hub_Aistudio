@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 04/12/2026 · versión de la app **1.14.17** · commit **pendiente**
+> Última actualización: 04/12/2026 · versión de la app **1.14.18** · commit **pendiente**
 
 ---
 
@@ -401,7 +401,7 @@ sudo systemctl start ai-hub-web
 
 ---
 
-## 11. Novedades recientes (1.14.9 → 1.14.17)
+## 11. Novedades recientes (1.14.9 → 1.14.18)
 
 - **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
   «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
@@ -462,6 +462,17 @@ sudo systemctl start ai-hub-web
   - Se descartan endpoints que no son de chat (audio, `realtime`, TTS, `guard`,
     moderación, embeddings…) y que antes aparecían y fallaban al usarlos.
   - El selector de proveedores ya no muestra proveedores con 0 modelos usables.
+- **1.14.18** — Motor automático por proveedor:
+  - Cada preset trae su motor recomendado: `agent` para los LLM actuales (Ollama,
+    OpenRouter, OpenAI, Gemini, Groq, DeepSeek, Mistral, Together, Cerebras, etc.) y
+    `chat` para APIs sin herramientas (Perplexity).
+  - Al añadir un proveedor, el formulario coloca solo el motor y marca «Solo gratuitos»
+    únicamente si el proveedor tiene tier gratis (OpenRouter, Ollama, Gemini, Groq,
+    Cerebras, SambaNova). Para los de pago (OpenAI, DeepSeek, OpenCode…) no se filtra.
+  - «Llamada directa» solo se marca sola cuando la URL es local (Ollama del PC).
+  - Migración única: los proveedores ya añadidos que se quedaron en «chat» reciben el
+    motor de su preset al cargar la app (se puede cambiar a mano en Editar).
+  - El desplegable de proveedores muestra «· gratis» en los que tienen modelos gratuitos.
 
 ### Modo directo (Ollama del PC)
 

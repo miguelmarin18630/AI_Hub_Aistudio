@@ -1,4 +1,4 @@
-export const APP_VERSION = "1.14.17";
+export const APP_VERSION = "1.14.18";
 
 export type ModelGroup = "code" | "reasoning" | "vision" | "chat" | "image" | "video";
 
@@ -44,6 +44,10 @@ export interface ProviderPreset {
   glyph: string;
   color: string;
   help: string;
+  /** Motor recomendado; se aplica al añadir el proveedor (editable después). */
+  engine?: "chat" | "files" | "agent" | "multimodal";
+  /** ¿Tiene modelos gratuitos utilizables por API? */
+  free_tier?: boolean;
 }
 
 export interface ModelData {

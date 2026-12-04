@@ -1375,6 +1375,12 @@ app.post("/api/custom/add", async (req: AuthedRequest, res, next) => {
       return;
     }
     const pid = custom.uniqueId(cfg, presetId);
+    const rawEngine = String(data.engine || preset.engine || "chat");
+    const engine = (["chat", "files", "agent", "multimodal"].includes(rawEngine) ? rawEngine : "chat") as
+      | "chat"
+      | "files"
+      | "agent"
+      | "multimodal";
     const record = {
       id: pid,
       name,
@@ -1383,6 +1389,11 @@ app.post("/api/custom/add", async (req: AuthedRequest, res, next) => {
       glyph: preset.glyph || "◆",
       color: preset.color || "#9aa4b2",
       categories,
+      engine,
+      only_free: typeof data.only_free === "boolean" ? data.only_free : Boolean(preset.free_tier),
+      all_free: Boolean(data.all_free),
+      tpm: Number(data.tpm) > 0 ? Math.floor(Number(data.tpm)) : null,
+      client_direct: Boolean(data.client_direct),
     };
     const records = [...custom.records(cfg), record];
     config.updateConfig({ custom_providers: records });
