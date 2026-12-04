@@ -539,6 +539,8 @@ function checkLocalProjects(): void {
   assert.ok(app.includes("runLocalProjectChat"), "Debe existir el bucle de agente sobre la carpeta local");
   assert.ok(app.includes("/api/chat/tool-step"), "El agente local debe usar el proxy de una ronda");
   assert.ok(app.includes("isOpenCodeFreeRestriction"), "Debe detectar los modelos free restringidos de OpenCode");
+  assert.ok(app.includes("ENGINE_HELP"), "Cada motor debe explicar qué hace al elegirlo");
+  assert.ok(app.includes("engineHelpText"), "La ayuda del motor debe actualizarse al cambiar la selección");
   assert.ok(server.includes('app.post("/api/chat/tool-step"'), "Falta el endpoint de una ronda de herramientas");
   assert.ok(server.includes("agent.READ_ONLY_TOOLS"), "El motor files debe limitarse a lectura");
   console.log("✓ Proyectos del PC con agente local (lectura/escritura) OK");

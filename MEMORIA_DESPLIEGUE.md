@@ -1,6 +1,6 @@
 # AI Hub — Memoria de despliegue y manual de funcionamiento
 
-> Última actualización: 04/12/2026 · versión de la app **1.14.18** · commit **pendiente**
+> Última actualización: 04/12/2026 · versión de la app **1.14.20** · commit **pendiente**
 
 ---
 
@@ -401,7 +401,7 @@ sudo systemctl start ai-hub-web
 
 ---
 
-## 11. Novedades recientes (1.14.9 → 1.14.18)
+## 11. Novedades recientes (1.14.9 → 1.14.20)
 
 - **1.14.9** — Motor por proveedor (`chat` / `files` / `agent` / `multimodal`) y casilla
   «Llamada directa» para que el navegador hable con Ollama del PC (`http://127.0.0.1:11434`)
@@ -475,6 +475,12 @@ sudo systemctl start ai-hub-web
   - El desplegable de proveedores muestra «· gratis» en los que tienen modelos gratuitos.
 - **1.14.19** — La migración de motores espera a tener la lista de presets; si no
   está disponible, reintenta en la siguiente carga en vez de dejar los proveedores en «chat».
+- **1.14.20** — Significado de cada motor visible en la app:
+  - Al elegir el motor en Añadir/Editar proveedor aparece debajo qué hace exactamente
+    (Chat, Archivos, Agente o Multimodal) y se actualiza al cambiar la opción.
+  - Al seleccionar el proveedor en el menú superior se muestra su motor y el significado
+    en el tooltip; el panel del modelo seleccionado incluye el motor y su explicación.
+  - La tabla de proveedores de Ajustes muestra el motor con su significado al pasar el ratón.
 
 ### Modo directo (Ollama del PC)
 

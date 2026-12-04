@@ -562,6 +562,22 @@ function getClientAuth(providerId) {
 
 const ENGINE_LABELS = { chat: "Chat", files: "Archivos", agent: "Agente", multimodal: "Multimodal" };
 
+/** Significado de cada motor: se muestra al elegirlo en Ajustes. */
+const ENGINE_HELP = {
+  chat:
+    "Chat puro: conversación normal, sin herramientas automáticas. El acceso a archivos se activa con el check manual de cada chat.",
+  files:
+    "Chat + Archivos: el modelo puede listar y leer archivos y carpetas del proyecto, pero no crear ni modificar nada.",
+  agent:
+    "Agente: lectura y escritura. Puede listar, leer, crear y editar archivos del proyecto para hacer cambios reales.",
+  multimodal:
+    "Multimodal: analiza imágenes y vídeos adjuntos. Desactiva las herramientas de archivos y proyectos.",
+};
+
+function engineHelpText(engine) {
+  return ENGINE_HELP[engine] || ENGINE_HELP.chat;
+}
+
 function providerEngine(providerId) {
   const rec = ((state.vault && state.vault.custom_providers) || []).find((p) => p.id === providerId);
   const engine = rec && rec.engine;
@@ -1960,11 +1976,13 @@ function renderProviders() {
     const count = counts[provider.id] || { total: 0, free: 0 };
     // Un proveedor sin modelos usables no aporta nada al selector.
     if (!count.total) continue;
+    const engine = providerEngine(provider.id);
     const item = document.createElement("button");
     item.type = "button";
     item.className = "provider-item" + (state.providerFilter === provider.id ? " active" : "");
+    item.title = `${ENGINE_LABELS[engine] || "Chat"}: ${engineHelpText(engine)}`;
     item.innerHTML = `<span class="provider-logo" style="background:${esc(provider.color)}">${esc(provider.glyph)}</span>
-      <span>${esc(provider.name)}</span> <small>${count.free}/${count.total}</small>`;
+      <span>${esc(provider.name)}</span> <small>${count.free}/${count.total} · ${esc(ENGINE_LABELS[engine] || "Chat")}</small>`;
     item.addEventListener("click", () => selectProvider(provider.id));
     menu.appendChild(item);
   }
@@ -2588,6 +2606,13 @@ function renderDetail() {
         <div class="usage-dim">${esc(model.provider_name)} · ${esc(model.uid)}</div>
       </div>
     </div>
+    ${(() => {
+      const engine = providerEngine(model.provider);
+      return `<div class="engine-note" style="margin-top:8px">
+        <span class="tag">${esc(ENGINE_LABELS[engine] || "Chat")}</span>
+        <span class="usage-dim">${esc(engineHelpText(engine))}</span>
+      </div>`;
+    })()}
     <div class="detail-price ${model.free ? "" : "paid"}">${esc(model.price_text)}</div>
     <div class="usage-dim">${esc(model.price_detail)}</div>
     ${downloadNotice}
@@ -4991,7 +5016,7 @@ async function openSettings(tab = "main") {
     const isOr = String(item.base || "").toLowerCase().includes("openrouter.ai");
     return `
     <tr>
-      <td><span style="color:${esc(item.color)}">${esc(item.glyph)}</span> ${esc(item.name)}${item.client_direct ? ' <span class="tag">directo</span>' : ""} <span class="tag">${esc(ENGINE_LABELS[item.engine] || "Chat")}</span></td>
+      <td><span style="color:${esc(item.color)}">${esc(item.glyph)}</span> ${esc(item.name)}${item.client_direct ? ' <span class="tag">directo</span>' : ""} <span class="tag" title="${esc(engineHelpText(item.engine || "chat"))}">${esc(ENGINE_LABELS[item.engine] || "Chat")}</span></td>
       <td>${esc(item.base)}</td>
       <td>${item.key ? "guardada en tu disco" : "sin clave"}</td>
       <td class="user-actions">
@@ -5098,7 +5123,7 @@ async function openSettings(tab = "main") {
             <option value="multimodal">Multimodal (imágenes/vídeo)</option>
           </select>
         </label>
-        <small class="usage-dim">Se elige automáticamente según el proveedor; puedes cambiarlo. Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
+        <small id="engine-help" class="usage-dim">${esc(engineHelpText("chat"))}</small>
       </div>
       <div class="provider-checks-row">
         <label class="check"><input type="checkbox" id="only-free" checked> Solo los modelos que sean gratuitos</label>
@@ -5237,6 +5262,7 @@ async function openSettings(tab = "main") {
     if ($("cat-media")) $("cat-media").checked = presetObj.id === "openrouter";
     // Motor y opciones según el proveedor; se pueden cambiar a mano después.
     if ($("custom-engine") && presetObj.engine) $("custom-engine").value = presetObj.engine;
+    if ($("engine-help")) $("engine-help").textContent = engineHelpText($("custom-engine")?.value || "chat");
     if ($("only-free")) $("only-free").checked = Boolean(presetObj.free_tier);
     if ($("custom-direct")) {
       let local = false;
@@ -5245,6 +5271,9 @@ async function openSettings(tab = "main") {
     }
   };
   $("preset").addEventListener("change", syncPreset);
+  $("custom-engine")?.addEventListener("change", () => {
+    if ($("engine-help")) $("engine-help").textContent = engineHelpText($("custom-engine").value);
+  });
   syncPreset();
 
   root.querySelector("#btn-vault-sync-now")?.addEventListener("click", async () => {
@@ -5606,7 +5635,7 @@ async function openEditProvider(id) {
             <option value="multimodal" ${provider.engine === "multimodal" ? "selected" : ""}>Multimodal (imágenes/vídeo)</option>
           </select>
         </label>
-        <small class="usage-dim">Se asigna automáticamente al añadir según el proveedor; puedes cambiarlo. Archivos y Agente usan los proyectos del servidor; con llamada directa no tienen acceso.</small>
+        <small id="edit-engine-help" class="usage-dim">${esc(engineHelpText(provider.engine || "chat"))}</small>
         ${String(provider.base || "").includes("opencode.ai/zen")
           ? '<p class="hint">Los modelos «free» de OpenCode solo funcionan dentro de la app de OpenCode; por API responden 429, así que no se muestran. Usa un modelo de pago o otro proveedor.</p>'
           : ""}
@@ -5626,6 +5655,10 @@ async function openEditProvider(id) {
     editKey.addEventListener("focus", unlockEditKey, { once: true });
     editKey.addEventListener("pointerdown", unlockEditKey, { once: true });
   }
+  document.querySelector("#edit-engine")?.addEventListener("change", (ev) => {
+    const help = document.querySelector("#edit-engine-help");
+    if (help) help.textContent = engineHelpText(ev.target.value);
+  });
   document.querySelector("#modal-root [data-close]").addEventListener("click", closeModal);
   document.querySelector("#btn-save-provider").addEventListener("click", async () => {
     const name = document.querySelector("#edit-name").value.trim();
