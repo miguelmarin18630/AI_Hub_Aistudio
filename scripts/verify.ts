@@ -321,6 +321,11 @@ function checkFreeModelRules(): void {
   );
   assert.equal(custom.isAppOnlyModel(opencodeRecord, "deepseek-v4.1-flash"), false, "El de pago sí se puede usar");
   assert.equal(
+    custom.isFreeModelFor(opencodeRecord, "deepseek-v4.1-flash", "code"),
+    false,
+    "En OpenCode un modelo que no dice free es de pago, aunque lleve «flash»"
+  );
+  assert.equal(
     custom.isAppOnlyModel(geminiRecord, "gemini-2.5-flash-free"),
     false,
     "El filtro de app-only solo aplica a OpenCode Zen"

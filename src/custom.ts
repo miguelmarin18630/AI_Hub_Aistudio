@@ -305,6 +305,11 @@ export function isFreeModelFor(
   modelId: string,
   category: "code" | "image" | null
 ): boolean {
+  // OpenCode Zen: sus modelos «free» no se pueden usar por API (se ocultan), y
+  // el resto es de pago. No aplicar el heurístico de nombres como «flash».
+  if (/opencode\.ai/i.test(String(record.base || ""))) {
+    return /(^|[^a-z])(free|gratis)([^a-z]|$)/i.test(modelId);
+  }
   if (category === "image") {
     // Los tiers gratuitos son de texto: no cubren generación de imágenes. Un
     // modelo de imagen solo se marca gratis si el usuario lo declara en
