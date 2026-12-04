@@ -473,6 +473,8 @@ sudo systemctl start ai-hub-web
   - Migración única: los proveedores ya añadidos que se quedaron en «chat» reciben el
     motor de su preset al cargar la app (se puede cambiar a mano en Editar).
   - El desplegable de proveedores muestra «· gratis» en los que tienen modelos gratuitos.
+- **1.14.19** — La migración de motores espera a tener la lista de presets; si no
+  está disponible, reintenta en la siguiente carga en vez de dejar los proveedores en «chat».
 
 ### Modo directo (Ollama del PC)
 

@@ -601,6 +601,8 @@ function migrateProviderEngines() {
   if (!state.vault) return false;
   if (Number(state.vault.engines_auto || 0) >= 2) return false;
   const providers = state.vault.custom_providers || [];
+  // Sin la lista de presets no se puede acertar el motor: reintentar al cargar.
+  if (!(state.presets || []).length && providers.length) return false;
   for (const record of providers) {
     const next = suggestedEngineFor(record);
     if (next && record.engine !== next) record.engine = next;
